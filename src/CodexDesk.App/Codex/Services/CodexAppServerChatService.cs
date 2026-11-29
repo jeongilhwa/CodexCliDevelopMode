@@ -21,7 +21,8 @@ public sealed class CodexAppServerChatService : IDisposable
     private const string DynamicToolCallMethod = "item/tool/call";
 
     private readonly ICodexAppServerClient _client;
-    private readonly IBrowserAutomationService? _browserAutomation;
+    private readonly IReadOnlyDictionary<string, AppTool> _appTools;
+    private readonly IReadOnlyList<CodexDynamicToolSpec> _toolSpecifications;
     private readonly SemaphoreSlim _turnStartLock = new(1, 1);
     private readonly HashSet<string> _loadedThreads = new(StringComparer.Ordinal);
     private readonly Dictionary<string, CancellationTokenSource> _browserTurnCancellations = new(StringComparer.Ordinal);
@@ -31,10 +32,31 @@ public sealed class CodexAppServerChatService : IDisposable
 
     /// <summary>Creates the orchestration layer over the shared app-server client.</summary>
     /// <param name="client">The transport owned and disposed by the application container.</param>
-    public CodexAppServerChatService(ICodexAppServerClient client, IBrowserAutomationService? browserAutomation = null)
+    /// <param name="browserAutomation">The embedded browser tool provider.</param>
+    /// <param name="featureCompiler">The compiler for user feature drafts.</param>
+    public CodexAppServerChatService(
+        ICodexAppServerClient client,
+        IBrowserAutomationService? browserAutomation = null,
+        RoslynFeatureCompiler? featureCompiler = null)
     {
         _client = client ?? throw new ArgumentNullException(nameof(client));
-        _browserAutomation = browserAutomation;
+        var tools = new List<AppTool>();
+        if (browserAutomation is not null)
+        {
+            foreach (var specification in CodexBrowserTools.Specifications)
+            {
+                tools.Add(new AppTool(specification,
+                    (arguments, cancellation) => browserAutomation.ExecuteAsync(specification.Name, arguments, cancellation)));
+            }
+        }
+
+        if (featureCompiler is not null)
+        {
+            tools.Add(new AppTool(RoslynFeatureCompiler.Specification, featureCompiler.CompileAsync));
+        }
+
+        _appTools = tools.ToDictionary(tool => tool.Specification.Name, StringComparer.Ordinal);
+        _toolSpecifications = tools.Select(tool => tool.Specification).ToArray();
         _client.EventReceived += OnEventReceived;
         _client.ServerRequestReceived += OnServerRequestReceived;
     }
@@ -186,7 +208,7 @@ public sealed class CodexAppServerChatService : IDisposable
     {
         if (request.Method == DynamicToolCallMethod)
         {
-            _ = RespondToBrowserToolAsync(request);
+            _ = RespondToAppToolAsync(request);
             return;
         }
 
@@ -200,29 +222,33 @@ public sealed class CodexAppServerChatService : IDisposable
         Publish(new(CodexAppServerChatEventKind.ApprovalRequired, approval.ThreadId, approval.TurnId, Approval: approval));
     }
 
-    private async Task RespondToBrowserToolAsync(CodexAppServerServerRequest request)
+    private sealed record AppTool(
+        CodexDynamicToolSpec Specification,
+        Func<JsonElement, CancellationToken, Task<BrowserToolResult>> Execute);
+
+    private async Task RespondToAppToolAsync(CodexAppServerServerRequest request)
     {
         var tool = ReadString(request.Parameters, "tool");
         var threadId = ReadString(request.Parameters, "threadId");
         var turnCancellation = GetBrowserTurnCancellation(threadId);
         BrowserToolResult result;
-        if (_browserAutomation is null || !CodexBrowserTools.Contains(tool))
+        if (tool is null || !_appTools.TryGetValue(tool, out var appTool))
         {
-            result = new BrowserToolResult(false, $"Unsupported browser tool: {tool ?? "(missing)"}");
+            result = new BrowserToolResult(false, $"Unsupported app tool: {tool ?? "(missing)"}");
         }
         else if (turnCancellation is null || turnCancellation.Value.IsCancellationRequested)
         {
-            result = new BrowserToolResult(false, "The browser turn is no longer active.");
+            result = new BrowserToolResult(false, "The tool's conversation turn is no longer active.");
         }
         else
         {
             try
             {
-                result = await _browserAutomation.ExecuteAsync(tool!, ReadObject(request.Parameters, "arguments"), turnCancellation.Value).ConfigureAwait(false);
+                result = await appTool.Execute(ReadObject(request.Parameters, "arguments"), turnCancellation.Value).ConfigureAwait(false);
             }
             catch (Exception exception)
             {
-                result = new BrowserToolResult(false, $"Browser tool failed: {exception.Message}");
+                result = new BrowserToolResult(false, $"App tool failed: {exception.Message}");
             }
         }
 
@@ -331,7 +357,7 @@ public sealed class CodexAppServerChatService : IDisposable
         if (string.IsNullOrWhiteSpace(threadId))
         {
             var result = await _client.StartThreadAsync(request.Model, cancellationToken,
-                _browserAutomation is null ? null : CodexBrowserTools.Specifications).ConfigureAwait(false);
+                _toolSpecifications.Count == 0 ? null : _toolSpecifications).ConfigureAwait(false);
             threadId = ReadString(ReadObject(result, "thread"), "id")
                 ?? throw new InvalidOperationException("Codex app-server did not return a thread identifier.");
             _loadedThreads.Add(threadId);

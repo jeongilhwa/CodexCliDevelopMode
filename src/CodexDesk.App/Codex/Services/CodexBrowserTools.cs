@@ -42,10 +42,6 @@ internal static class CodexBrowserTools
             }, []))
     ];
 
-    private static readonly HashSet<string> Names = Specifications.Select(tool => tool.Name).ToHashSet(StringComparer.Ordinal);
-
-    public static bool Contains(string? name) => name is not null && Names.Contains(name);
-
     private static JsonElement Schema<T>(T properties, string[] required) => JsonSerializer.SerializeToElement(new
     {
         type = "object",

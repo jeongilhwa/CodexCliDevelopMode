@@ -22,6 +22,7 @@ public static class MauiProgram
 		builder.Services.AddSingleton<CodexDesk.AppServer.ICodexAppServerProcessStartInfoFactory, CodexDesk.AppServer.CodexAppServerProcessStartInfoFactory>();
 		builder.Services.AddSingleton<CodexDesk.AppServer.ICodexAppServerClient, CodexDesk.AppServer.CodexAppServerClient>();
 		builder.Services.AddSingleton<CodexDesk.Services.CodexAppServerChatService>();
+		builder.Services.AddSingleton<CodexDesk.Services.RoslynFeatureCompiler>();
 		builder.Services.AddSingleton<CodexDesk.Services.CodexChatSessionState>();
 		builder.Services.AddSingleton<CodexDesk.Services.CodexPromptMacroService>();
 		builder.Services.AddSingleton<CodexDesk.Services.BrowserStateService>();
@@ -29,6 +30,7 @@ public static class MauiProgram
 		builder.Services.AddSingleton<CodexDesk.Services.IBrowserAutomationService>(static services => services.GetRequiredService<CodexDesk.Services.BrowserAutomationService>());
 		builder.Services.AddSingleton<CodexDesk.Services.NetworkCaptureStateService>();
 		builder.Services.AddSingleton<CodexDesk.Services.WorkspaceNavigationService>();
+		builder.Services.AddSingleton<CodexDesk.Services.WorkspaceMenu>();
 		builder.Services.AddSingleton<IInterceptSessionStore, InterceptSessionStore>();
 		builder.Services.AddSingleton<WebViewInterceptRuntimeState>();
 		builder.Services.AddSingleton<WebView2InterceptAdapter>();

@@ -1,0 +1,58 @@
+@page "/runtime-menu"
+@inject WorkspaceMenu Menu
+
+<section>
+    <h2>런타임 메뉴 편집</h2>
+    <p>Resolve에서 열고 싶은 메뉴 ID를 반환하세요. 직접 동작을 실행했다면 빈 문자열을, 기본 동작을 실행하려면 null을 반환하세요.</p>
+    <p>메뉴 ID는 @string.Join(", ", Menu.Items.Select(item => item.Id)) 입니다.</p>
+    <label>
+        C# 코드
+        <textarea @bind="_source" @bind:event="oninput" rows="12" style="display:block;width:100%;font-family:monospace;" disabled="@_busy"></textarea>
+    </label>
+    <p>적용한 코드는 CodexDesk와 같은 권한으로 실행되며 앱을 종료하면 적용이 해제됩니다.</p>
+    <label><input type="checkbox" @bind="_trusted" disabled="@_busy" /> 이 코드를 검토했으며 실행을 허용합니다.</label>
+    <div>
+        <button type="button" @onclick="ApplyAsync" disabled="@(_busy || !_trusted)">컴파일 및 적용</button>
+        <button type="button" @onclick="Reset" disabled="@_busy">기본 동작 복원</button>
+    </div>
+    @if (_status is not null)
+    {
+        <pre role="status" style="white-space:pre-wrap;">@_status</pre>
+    }
+</section>
+
+@code {
+    private string _source = """
+        public static class WorkspaceMenuOverride
+        {
+            public static string? Resolve(string id) =>
+                id == "overview" ? "prompts" : null;
+        }
+        """;
+    private string? _status;
+    private bool _trusted;
+    private bool _busy;
+
+    private async Task ApplyAsync()
+    {
+        if (_busy || !_trusted) return;
+
+        _busy = true;
+        _trusted = false;
+        try
+        {
+            var result = await Menu.ApplyOverrideAsync(_source, CancellationToken.None);
+            _status = result.Text;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private void Reset()
+    {
+        Menu.ResetOverride();
+        _status = "기본 메뉴 동작을 복원했습니다.";
+    }
+}

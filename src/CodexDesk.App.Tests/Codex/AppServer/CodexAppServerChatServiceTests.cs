@@ -203,6 +203,27 @@ public sealed class CodexAppServerChatServiceTests
     }
 
     [TestMethod]
+    public async Task Feature_draft_tool_is_registered_and_compiles_through_the_active_thread()
+    {
+        var client = new FakeClient();
+        using var service = new CodexAppServerChatService(client, new FakeBrowserAutomation(), new RoslynFeatureCompiler());
+        await service.StartTurnAsync(Request());
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+
+        client.DynamicTools.Should().Contain(tool => tool.Name == "feature_compile_draft");
+        client.Request(72, "item/tool/call", new
+        {
+            threadId = "thread-new", turnId = "turn-new", tool = "feature_compile_draft",
+            arguments = new { source = "public static class Feature { public static string Run(string input) => input.Trim(); }" }
+        });
+
+        var response = await client.WaitForResponseAsync(timeout.Token);
+        response.Id.Should().Be(72);
+        response.Result.GetProperty("success").GetBoolean().Should().BeTrue();
+        response.Result.GetProperty("contentItems")[0].GetProperty("text").GetString().Should().Contain("Feature draft compiled.");
+    }
+
+    [TestMethod]
     public async Task Browser_tool_requests_should_dispatch_arguments_and_return_correlated_results()
     {
         var client = new FakeClient();
