@@ -1,0 +1,126 @@
+@page "/prompts"
+@inject CodexPromptMacroService PromptMacros
+@inject WorkspaceNavigationService WorkspaceNavigation
+
+<section class="prompt-library" aria-labelledby="prompt-library-title">
+    <header>
+        <h2 id="prompt-library-title">프롬프트 라이브러리</h2>
+        <p>자주 쓰는 요청을 저장하고 채팅 초안에 불러오세요.</p>
+    </header>
+
+    <form class="prompt-editor" @onsubmit="Save" @onsubmit:preventDefault>
+        <h3>@(_editingIndex.HasValue ? "프롬프트 편집" : "새 프롬프트")</h3>
+        <label>이름 <input @bind="_name" placeholder="예: 변경사항 리뷰" required /></label>
+        <label>프롬프트 <textarea @bind="_text" rows="6" required></textarea></label>
+        @if (_error is not null)
+        {
+            <p role="alert">@_error</p>
+        }
+        <div class="prompt-actions">
+            <button class="prompt-primary" type="submit">저장</button>
+            @if (_editingIndex.HasValue)
+            {
+                <button type="button" @onclick="ResetEditor">취소</button>
+            }
+        </div>
+    </form>
+
+    <section class="prompt-list" aria-labelledby="saved-prompts-title">
+        <h3 id="saved-prompts-title">저장한 프롬프트 (@_items.Count)</h3>
+        @if (_items.Count == 0)
+        {
+            <p>저장한 프롬프트가 없습니다.</p>
+        }
+        @for (var index = 0; index < _items.Count; index++)
+        {
+            var itemIndex = index;
+            var item = _items[index];
+            <article>
+                <h4>@item.Name</h4>
+                <p class="prompt-text">@item.Text</p>
+                <div class="prompt-actions">
+                    <button class="prompt-primary" type="button" @onclick="() => UseInChat(item)">채팅에 넣기</button>
+                    <button type="button" @onclick="() => Edit(itemIndex)">편집</button>
+                    @if (_deleteIndex == itemIndex)
+                    {
+                        <button type="button" @onclick="() => Delete(itemIndex)">삭제 확인</button>
+                        <button type="button" @onclick="() => _deleteIndex = null">취소</button>
+                    }
+                    else
+                    {
+                        <button type="button" @onclick="() => _deleteIndex = itemIndex">삭제</button>
+                    }
+                </div>
+            </article>
+        }
+    </section>
+</section>
+
+@code {
+    private IReadOnlyList<CodexPromptMacroItem> _items = [];
+    private string _name = string.Empty;
+    private string _text = string.Empty;
+    private string? _error;
+    private int? _editingIndex;
+    private int? _deleteIndex;
+
+    protected override void OnInitialized()
+    {
+        PromptMacros.Load();
+        _items = PromptMacros.Macros;
+    }
+
+    private void Edit(int index)
+    {
+        _editingIndex = index;
+        _deleteIndex = null;
+        _name = _items[index].Name;
+        _text = _items[index].Text;
+        _error = null;
+    }
+
+    private void Save()
+    {
+        if (string.IsNullOrWhiteSpace(_name) || string.IsNullOrWhiteSpace(_text))
+        {
+            _error = "이름과 프롬프트를 입력해 주세요.";
+            return;
+        }
+
+        var saved = _editingIndex is { } index
+            ? PromptMacros.TryUpdateAt(index, _name, _text, _items[index].AutoSend, out _error)
+            : PromptMacros.TryAdd(_name, _text, autoSend: false, out _error);
+        if (saved)
+        {
+            _items = PromptMacros.Macros;
+            ResetEditor();
+        }
+    }
+
+    private void Delete(int index)
+    {
+        if (PromptMacros.RemoveAt(index))
+        {
+            _items = PromptMacros.Macros;
+            if (_editingIndex == index) ResetEditor();
+            else if (_editingIndex > index) _editingIndex--;
+        }
+
+        _deleteIndex = null;
+    }
+
+    private void ResetEditor()
+    {
+        _editingIndex = null;
+        _deleteIndex = null;
+        _name = string.Empty;
+        _text = string.Empty;
+        _error = null;
+    }
+
+    private void UseInChat(CodexPromptMacroItem item)
+    {
+        PromptMacros.QueueLibraryPrompt(item.Text);
+        WorkspaceNavigation.RequestContentRoute(WorkspaceDestination.Codex, "/chat");
+    }
+}

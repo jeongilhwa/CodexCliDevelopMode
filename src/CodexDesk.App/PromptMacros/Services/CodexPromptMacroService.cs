@@ -15,6 +15,11 @@ public sealed class CodexPromptMacroService
     private readonly object _sync = new();
     private List<CodexPromptMacroItem> _macros = new();
     private string? _pendingPrompt;
+    private string? _pendingLibraryPrompt;
+
+    public void QueueLibraryPrompt(string prompt) => Interlocked.Exchange(ref _pendingLibraryPrompt, prompt);
+
+    public string? TakeLibraryPrompt() => Interlocked.Exchange(ref _pendingLibraryPrompt, null);
 
     public event Action<string>? KeyObserved;
     public event Action<string>? PromptRequested;

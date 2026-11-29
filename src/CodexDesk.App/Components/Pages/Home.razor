@@ -503,6 +503,16 @@
         {
             await ApplyExternalPromptAsync(pendingPrompt);
         }
+
+        if (CodexPromptMacroService.TakeLibraryPrompt() is { } libraryPrompt)
+        {
+            if (ActiveTab.IsBusy) AddNewTab();
+
+            ActiveTab.DraftMessage = string.IsNullOrWhiteSpace(ActiveTab.DraftMessage)
+                ? libraryPrompt
+                : $"{ActiveTab.DraftMessage}{Environment.NewLine}{Environment.NewLine}{libraryPrompt}";
+            UpdateTabTitle(ActiveTab);
+        }
     }
 
     private async Task SaveBrowserUserAgentAsync()
