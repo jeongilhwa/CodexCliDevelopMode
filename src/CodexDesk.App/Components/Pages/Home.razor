@@ -5,6 +5,7 @@
 @inject CodexInteractiveChatService CodexCli
 @inject CodexAppServerChatService CodexChat
 @inject CodexChatSessionState ChatState
+@inject RoslynDraftStore RoslynDrafts
 @inject CodexPromptMacroService CodexPromptMacroService
 @inject BrowserStateService BrowserState
 @inject WorkspaceNavigationService WorkspaceNavigation
@@ -147,11 +148,15 @@
             <div class="composer">
                 <label class="field">
                     <span>Prompt</span>
-                    <textarea @bind="ActiveTab.DraftMessage" @bind:event="oninput" @onkeydown="HandlePromptKeyDown" placeholder="질문만 입력하세요." disabled="@ActiveTab.IsBusy"></textarea>
+                    <textarea @bind="ActiveTab.DraftMessage" @bind:event="oninput" @onkeydown="HandlePromptKeyDown" placeholder="질문 또는 /기능추가 요청 내용" disabled="@ActiveTab.IsBusy"></textarea>
                 </label>
 
                 <div class="button-row">
                     <button type="button" class="primary" @onclick="SendAsync" disabled="@ActiveTab.IsBusy">Send</button>
+                    @if (ActiveTab.RoslynSource is not null)
+                    {
+                        <button type="button" class="ghost" @onclick="() => OpenRoslynDraft(ActiveTab)">기능 초안 열기</button>
+                    }
                     @if (ActiveTab.IsBusy)
                     {
                         <button type="button" class="ghost" @onclick="CancelRun">Stop</button>
@@ -565,6 +570,14 @@
             return;
         }
 
+        var isRoslyn = RoslynChatCommand.TryParse(prompt, out var featureRequest);
+        if (isRoslyn && featureRequest.Length == 0)
+        {
+            tab.DraftMessage = "/기능추가 ";
+            tab.PendingPromptNotice = "/기능추가 뒤에 만들 기능을 입력하세요.";
+            return;
+        }
+
         if (addAsUserMessage)
         {
             tab.Messages.Add(ChatMessage.User(prompt));
@@ -580,6 +593,12 @@
         tab.RunCts = new CancellationTokenSource();
         tab.PendingAssistantIndex = null;
         tab.TurnId = null;
+
+        if (isRoslyn)
+        {
+            await GenerateRoslynDraftAsync(tab, featureRequest, tab.RunCts.Token);
+            return;
+        }
 
         try
         {
@@ -621,6 +640,45 @@
             }
         }
     }
+
+    private async Task GenerateRoslynDraftAsync(ChatTab tab, string request, CancellationToken token)
+    {
+        tab.IsGeneratingRoslyn = true;
+        tab.ActivityText = "기능 초안 작성 중";
+        try
+        {
+            var source = await RoslynChatCommand.GenerateAsync(CodexCli, request, tab.RoslynSource,
+                WorkspacePath.Trim(), CommandPath.Trim(), string.IsNullOrWhiteSpace(Model) ? null : Model.Trim(), token);
+            tab.RoslynSource = source;
+            RoslynDrafts.Publish(source);
+            tab.Messages.Add(ChatMessage.Assistant("프로그램 기능편집에 초안을 전달했습니다. 코드를 검토한 뒤 적용하세요."));
+            if (!_disposed && ActiveTab == tab && WorkspaceNavigation.CurrentDestination == WorkspaceDestination.Codex)
+                NavigateToRoslynEditor();
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            tab.Messages.Add(ChatMessage.System("기능 초안 작성을 취소했습니다."));
+        }
+        catch (Exception exception)
+        {
+            tab.Messages.Add(ChatMessage.Error(exception.Message));
+        }
+        finally
+        {
+            tab.IsGeneratingRoslyn = false;
+            FinishTurn(tab);
+        }
+    }
+
+    private void OpenRoslynDraft(ChatTab tab)
+    {
+        if (tab.RoslynSource is not { } source) return;
+        RoslynDrafts.Publish(source);
+        NavigateToRoslynEditor();
+    }
+
+    private void NavigateToRoslynEditor() =>
+        WorkspaceNavigation.RequestContentRoute(WorkspaceDestination.Codex, "/runtime-menu");
 
     private void OnChatStateChanged(object? sender, EventArgs e)
     {
@@ -1007,6 +1065,7 @@
 
         tab.ThreadId = null;
         tab.Messages.Clear();
+        tab.RoslynSource = null;
         tab.DraftMessage = string.Empty;
         tab.PendingPromptNotice = string.Empty;
         tab.Title = $"Chat {tab.TabNumber}";
@@ -1333,7 +1392,7 @@
         if (!tab.IsBusy) return;
         try
         {
-            if (tab.ThreadId is { } threadId)
+            if (!tab.IsGeneratingRoslyn && tab.ThreadId is { } threadId)
                 await CodexChat.InterruptAsync(threadId);
             else
                 tab.RunCts?.Cancel();

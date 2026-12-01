@@ -6,4 +6,7 @@ public sealed record CodexChatRequest(
     string CommandPath,
     string? Model,
     string? ThreadId,
-    bool AllowWorkspaceWrite);
+    bool AllowWorkspaceWrite)
+{
+    internal bool IsRoslynDraft { get; init; }
+}

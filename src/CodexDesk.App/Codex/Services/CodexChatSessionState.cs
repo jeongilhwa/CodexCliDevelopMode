@@ -173,6 +173,8 @@ public sealed class ChatTab
     public int? PendingAssistantIndex { get; set; }
     public IList<ChatMessage> Messages { get; } = new List<ChatMessage>();
     public string DraftMessage { get; set; } = string.Empty;
+    public string? RoslynSource { get; set; }
+    public bool IsGeneratingRoslyn { get; set; }
     public string PendingPromptNotice { get; set; } = string.Empty;
     public bool IsBusy { get; set; }
     public DateTimeOffset? BusyStartedAt { get; set; }

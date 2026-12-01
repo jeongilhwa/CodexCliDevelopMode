@@ -24,6 +24,7 @@ public static class MauiProgram
 		builder.Services.AddSingleton<CodexDesk.AppServer.ICodexAppServerClient, CodexDesk.AppServer.CodexAppServerClient>();
 		builder.Services.AddSingleton<CodexDesk.Services.CodexAppServerChatService>();
 		builder.Services.AddSingleton<CodexDesk.Services.RoslynFeatureCompiler>();
+		builder.Services.AddSingleton<CodexDesk.Services.RoslynDraftStore>();
 		builder.Services.AddSingleton<CodexDesk.Services.CodexChatSessionState>();
 		builder.Services.AddSingleton<CodexDesk.Services.CodexPromptMacroService>();
 		builder.Services.AddSingleton<CodexDesk.Services.BrowserStateService>();

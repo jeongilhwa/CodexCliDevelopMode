@@ -17,6 +17,67 @@ namespace CodexDesk.Tests.Codex.AppServer;
 public sealed class CodexAppServerChatServiceTests
 {
     [TestMethod]
+    public async Task EditedRoslynDraftStaysUntilUserLoadsIncomingDraft()
+    {
+        using var service = new CodexAppServerChatService(new FakeClient());
+        using var services = ChatServices(service);
+        await using var renderer = new ChatRenderer(services);
+        var editor = await renderer.MountEditorAsync();
+        await renderer.InvokeEditorEventAsync(editor, "textarea", "oninput", new ChangeEventArgs { Value = "manual edit" });
+        await renderer.Dispatcher.InvokeAsync(() => services.GetRequiredService<RoslynDraftStore>().Publish("incoming draft"));
+
+        (await renderer.ReadTextAreaAsync(editor)).Should().Be("manual edit");
+        await renderer.InvokeEditorEventAsync(editor, "button", "onclick", new Microsoft.AspNetCore.Components.Web.MouseEventArgs(), "받은 초안 불러오기");
+
+        (await renderer.ReadTextAreaAsync(editor)).Should().Be("incoming draft");
+    }
+
+    [TestMethod]
+    public async Task BackgroundRoslynDraftReachesOpenAndReopenedEditor()
+    {
+        using var service = new CodexAppServerChatService(new FakeClient());
+        using var services = ChatServices(service);
+        await using var renderer = new ChatRenderer(services);
+        var home = new Home();
+        SetProperty(home, "ChatState", services.GetRequiredService<CodexChatSessionState>());
+        SetProperty(home, "CodexCli", new CodexInteractiveChatService());
+        SetProperty(home, "RoslynDrafts", services.GetRequiredService<RoslynDraftStore>());
+        var tab = new ChatTab(1);
+        services.GetRequiredService<CodexChatSessionState>().Tabs.Add(tab);
+        var editor = await renderer.MountEditorAsync();
+        var navigation = services.GetRequiredService<WorkspaceNavigationService>();
+        SetProperty(home, "WorkspaceNavigation", navigation);
+        navigation.Request(WorkspaceDestination.Browser);
+        var directory = Directory.CreateTempSubdirectory("roslyn-editor-");
+        try
+        {
+            const string source = "public sealed class GeneratedCalendar { }";
+            var response = JsonSerializer.Serialize(new
+            {
+                type = "item.completed",
+                item = new { type = "agent_message", text = $"```csharp\n{source}\n```" }
+            });
+            var command = Path.Combine(directory.FullName, "fake-codex.cmd");
+            await File.WriteAllTextAsync(Path.Combine(directory.FullName, "response.json"), response);
+            await File.WriteAllLinesAsync(command, ["@echo off", "more >nul", "type response.json", "exit /b 0"]);
+            SetProperty(home, "WorkspacePath", directory.FullName);
+            SetProperty(home, "CommandPath", command);
+            await renderer.Dispatcher.InvokeAsync(() => InvokeHomeAsync(home, "GenerateRoslynDraftAsync", tab, "Add calendar", CancellationToken.None));
+
+            tab.RoslynSource.Should().Be(source);
+            tab.Messages.Should().Contain(message => message.Role == "assistant" && !message.IsError);
+            navigation.CurrentDestination.Should().Be(WorkspaceDestination.Browser);
+            (await renderer.ReadTextAreaAsync(editor)).Should().Be(source);
+            var reopenedEditor = await renderer.MountEditorAsync();
+            (await renderer.ReadTextAreaAsync(reopenedEditor)).Should().Be(source);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [TestMethod]
     public async Task Chat_page_remount_keeps_tabs_and_receives_events_while_unmounted()
     {
         var client = new FakeClient();
@@ -525,6 +586,7 @@ public sealed class CodexAppServerChatServiceTests
 
     private static ServiceProvider ChatServices(CodexAppServerChatService service) => new ServiceCollection().AddLogging()
         .AddSingleton(service).AddSingleton<CodexChatSessionState>().AddSingleton<CodexInteractiveChatService>()
+        .AddSingleton<RoslynDraftStore>().AddSingleton<WorkspaceNavigationService>().AddSingleton<WorkspaceMenu>()
         .AddSingleton<CodexPromptMacroService>().AddSingleton<BrowserStateService>()
         .AddSingleton<IJSRuntime, UnusedJsRuntime>().BuildServiceProvider();
 
@@ -534,6 +596,39 @@ public sealed class CodexAppServerChatServiceTests
         public override Microsoft.AspNetCore.Components.Dispatcher Dispatcher { get; } = Microsoft.AspNetCore.Components.Dispatcher.CreateDefault();
         protected override void HandleException(Exception exception) => throw exception;
         protected override Task UpdateDisplayAsync(in RenderBatch renderBatch) => Task.CompletedTask;
+        public Task<int> MountEditorAsync() => Dispatcher.InvokeAsync(async () =>
+        {
+            var id = AssignRootComponentId(InstantiateComponent(typeof(RuntimeMenu)));
+            await RenderRootComponentAsync(id);
+            return id;
+        });
+
+        public Task<string?> ReadTextAreaAsync(int componentId) => Dispatcher.InvokeAsync(() =>
+        {
+            var frames = GetCurrentRenderTreeFrames(componentId);
+            var textarea = frames.Array.Take(frames.Count).Single(frame =>
+                frame.FrameType == RenderTreeFrameType.Element && frame.ElementName == "textarea");
+            var index = Array.IndexOf(frames.Array, textarea);
+            return (string?)frames.Array.Skip(index + 1).TakeWhile(frame => frame.FrameType == RenderTreeFrameType.Attribute)
+                .Single(frame => frame.AttributeName == "value").AttributeValue;
+        });
+        public Task InvokeEditorEventAsync(int id, string element, string eventName, EventArgs args, string? text = null) => Dispatcher.InvokeAsync(async () =>
+        {
+            var frames = GetCurrentRenderTreeFrames(id);
+            var index = Enumerable.Range(0, frames.Count).Single(i =>
+                frames.Array[i].FrameType == RenderTreeFrameType.Element && frames.Array[i].ElementName == element &&
+                (text == null || frames.Array.Skip(i + 1).Take(frames.Array[i].ElementSubtreeLength - 1)
+                    .Any(frame => frame.FrameType switch
+                    {
+                        RenderTreeFrameType.Text => frame.TextContent.Contains(text, StringComparison.Ordinal),
+                        RenderTreeFrameType.Markup => System.Net.WebUtility.HtmlDecode(frame.MarkupContent).Contains(text, StringComparison.Ordinal),
+                        _ => false
+                    })));
+            var handler = frames.Array.Skip(index + 1).TakeWhile(frame => frame.FrameType == RenderTreeFrameType.Attribute)
+                .Single(frame => frame.AttributeName == eventName);
+            await DispatchEventAsync(handler.AttributeEventHandlerId, null, args);
+        });
+
         public Task<Home> MountAsync() => Dispatcher.InvokeAsync(async () =>
         {
             var home = (Home)InstantiateComponent(typeof(Home));

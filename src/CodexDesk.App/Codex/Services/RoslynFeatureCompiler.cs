@@ -13,14 +13,10 @@ public sealed class RoslynFeatureCompiler
     private static readonly Lazy<MetadataReference[]> References = new(() =>
     {
         var platformAssemblies = (string?)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") ?? string.Empty;
-        var required = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-        {
-            "System.Private.CoreLib", "System.Runtime", "netstandard", "System.Collections",
-            "System.Linq", "System.Text.Json", "System.Text.RegularExpressions"
-        };
-
-        return platformAssemblies.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
-            .Where(path => required.Contains(Path.GetFileNameWithoutExtension(path)))
+        var assemblies = platformAssemblies.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
+            .Concat(new[] { typeof(IWorkspaceFeature).Assembly.Location, typeof(Microsoft.AspNetCore.Components.IComponent).Assembly.Location });
+        return assemblies.Where(File.Exists)
+            .DistinctBy(path => Path.GetFileNameWithoutExtension(path), StringComparer.OrdinalIgnoreCase)
             .Select(path => (MetadataReference)MetadataReference.CreateFromFile(path))
             .ToArray();
     });

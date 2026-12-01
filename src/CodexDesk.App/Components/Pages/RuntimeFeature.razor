@@ -1,0 +1,31 @@
+@page "/runtime-feature/{Id}"
+@implements IDisposable
+@inject WorkspaceMenu Menu
+
+@if (Menu.GetPageType(Id) is { } component)
+{
+    <ErrorBoundary @key="(Id, component)" @ref="_boundary">
+        <ChildContent>
+            <DynamicComponent Type="@component" />
+        </ChildContent>
+        <ErrorContent Context="error">
+            <p role="alert">기능 화면을 열 수 없습니다. @error.GetBaseException().Message</p>
+            <button type="button" @onclick="Retry">다시 열기</button>
+        </ErrorContent>
+    </ErrorBoundary>
+}
+else
+{
+    <p role="status">이 기능은 현재 적용되어 있지 않습니다.</p>
+    <a href="/runtime-menu">프로그램 기능편집으로 이동</a>
+}
+
+@code {
+    [Parameter] public string Id { get; set; } = "";
+    private ErrorBoundary? _boundary;
+
+    protected override void OnInitialized() => Menu.Changed += OnMenuChanged;
+    private void OnMenuChanged() => _ = InvokeAsync(StateHasChanged);
+    private void Retry() => _boundary?.Recover();
+    public void Dispose() => Menu.Changed -= OnMenuChanged;
+}

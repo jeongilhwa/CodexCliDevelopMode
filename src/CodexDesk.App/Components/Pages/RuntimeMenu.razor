@@ -1,48 +1,122 @@
 @page "/runtime-menu"
+@implements IDisposable
 @inject WorkspaceMenu Menu
+@inject RoslynDraftStore Drafts
 
-<section>
-    <h2>런타임 메뉴 편집</h2>
-    <p>Resolve에서 열고 싶은 메뉴 ID를 반환하세요. 직접 동작을 실행했다면 빈 문자열을, 기본 동작을 실행하려면 null을 반환하세요.</p>
-    <p>메뉴 ID는 @string.Join(", ", Menu.Items.Select(item => item.Id)) 입니다.</p>
-    <label>
-        C# 코드
-        <textarea @bind="_source" @bind:event="oninput" rows="12" style="display:block;width:100%;font-family:monospace;" disabled="@_busy"></textarea>
-    </label>
-    <p>적용한 코드는 CodexDesk와 같은 권한으로 실행되며 앱을 종료하면 적용이 해제됩니다.</p>
-    <label><input type="checkbox" @bind="_trusted" disabled="@_busy" /> 이 코드를 검토했으며 실행을 허용합니다.</label>
-    <div>
-        <button type="button" @onclick="ApplyAsync" disabled="@(_busy || !_trusted)">컴파일 및 적용</button>
-        <button type="button" @onclick="Reset" disabled="@_busy">기본 동작 복원</button>
+<section class="runtime-editor">
+    <header>
+        <h2>프로그램 기능편집</h2>
+        <p>채팅에서 <code>/기능추가 요청 내용</code>을 보내거나 아래에 C# 코드를 직접 작성하세요.</p>
+    </header>
+    <label for="runtime-source">@(_revision < 0 && !_edited ? "C# 코드 (기본 예제)" : "C# 코드")</label>
+    <textarea id="runtime-source" @bind="_source" @bind:event="oninput" @bind:after="OnSourceEdited"
+              rows="17" spellcheck="false" disabled="@_busy"></textarea>
+    @if (_pendingDraft)
+    {
+        <button type="button" @onclick="LoadPendingDraft" disabled="@_busy">받은 초안 불러오기 (편집 내용 교체)</button>
+    }
+    <p>적용한 기능은 앱을 종료할 때까지 사용할 수 있습니다. 코드는 CodexDesk와 같은 권한으로 실행됩니다.</p>
+    <label class="review"><input type="checkbox" @bind="_trusted" disabled="@_busy" /> 이 코드를 검토했으며 실행을 허용합니다.</label>
+    <div class="actions">
+        <button type="button" @onclick="ApplyAsync" disabled="@(_busy || !_trusted || string.IsNullOrWhiteSpace(_source))">@(_busy ? "컴파일 중…" : "컴파일 및 적용")</button>
+        <button type="button" @onclick="Reset" disabled="@_busy">적용한 기능 모두 해제</button>
     </div>
     @if (_status is not null)
     {
-        <pre role="status" style="white-space:pre-wrap;">@_status</pre>
+        <pre role="status">@_status</pre>
     }
 </section>
 
 @code {
     private string _source = """
-        public static class WorkspaceMenuOverride
+        using CodexDesk.Services;
+        using Microsoft.AspNetCore.Components;
+        using Microsoft.AspNetCore.Components.Rendering;
+
+        public sealed class NotesFeature : IWorkspaceFeature
         {
-            public static string? Resolve(string id) =>
-                id == "overview" ? "prompts" : null;
+            public string Id => "notes";
+            public void Register(WorkspaceFeatureBuilder builder) =>
+                builder.AddPage<NotesPage>("notes-page", "메모");
+        }
+
+        public sealed class NotesPage : ComponentBase
+        {
+            protected override void BuildRenderTree(RenderTreeBuilder builder)
+            {
+                builder.OpenElement(0, "h2");
+                builder.AddContent(1, "메모");
+                builder.CloseElement();
+                builder.OpenElement(2, "textarea");
+                builder.AddAttribute(3, "aria-label", "메모");
+                builder.CloseElement();
+            }
         }
         """;
+    private long _revision = -1;
     private string? _status;
     private bool _trusted;
     private bool _busy;
+    private bool _edited;
+    private bool _pendingDraft;
+
+    protected override void OnInitialized()
+    {
+        Drafts.Changed += OnDraftChanged;
+        ReadDraft();
+    }
+
+    private void OnDraftChanged() => _ = InvokeAsync(() =>
+    {
+        ReadDraft();
+        StateHasChanged();
+    });
+
+    private void ReadDraft()
+    {
+        var revision = Drafts.Revision;
+        if (revision == _revision || Drafts.Source is not { } source) return;
+        if (_edited)
+        {
+            _pendingDraft = true;
+            return;
+        }
+
+        _revision = revision;
+        _pendingDraft = false;
+        _source = source;
+        _trusted = false;
+        _status = "Codex 초안을 불러왔습니다. 코드를 검토한 뒤 적용하세요.";
+    }
+
+    private void OnSourceEdited()
+    {
+        _edited = true;
+        _trusted = false;
+        _status = null;
+    }
+
+    private void LoadPendingDraft()
+    {
+        _edited = false;
+        ReadDraft();
+    }
 
     private async Task ApplyAsync()
     {
         if (_busy || !_trusted) return;
 
+        var revision = _revision;
         _busy = true;
         _trusted = false;
         try
         {
             var result = await Menu.ApplyOverrideAsync(_source, CancellationToken.None);
-            _status = result.Text;
+            if (revision == _revision) _status = result.Text;
+        }
+        catch (Exception exception)
+        {
+            if (revision == _revision) _status = exception.GetBaseException().Message;
         }
         finally
         {
@@ -53,6 +127,9 @@
     private void Reset()
     {
         Menu.ResetOverride();
-        _status = "기본 메뉴 동작을 복원했습니다.";
+        _trusted = false;
+        _status = "이 편집기에서 적용한 기능을 모두 해제했습니다.";
     }
+
+    public void Dispose() => Drafts.Changed -= OnDraftChanged;
 }

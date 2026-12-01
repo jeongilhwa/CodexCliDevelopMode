@@ -27,14 +27,49 @@ internal sealed class WorkspaceMenu
             Page("chat", "Codex chat", "◌", "/chat", count: 3),
             new(new("browser", "Browser", "◫", "/browser"), service => service.Request(WorkspaceDestination.Browser)),
             Page("network-captures", "Network captures", "⌁", "/network-captures", WorkspaceDestination.NetworkCaptures),
-            Page("prompts", "Prompt library", "⌘", "/prompts"),
-            Page("login", "로그인", "↪", "/login")
+            Page("prompts", "Prompt library", "⌘", "/prompts")
         ];
-        Items = Array.AsReadOnly(entries.Select(entry => entry.Item).ToArray());
         _entries = entries.ToDictionary(entry => entry.Item.Id, StringComparer.Ordinal);
     }
 
-    public ReadOnlyCollection<WorkspaceMenuItem> Items { get; }
+    private sealed record InstalledFeature(AssemblyLoadContext Context, WorkspaceFeatureBuilder.Entry[] Entries);
+    private readonly Dictionary<string, InstalledFeature> _features = new(StringComparer.Ordinal);
+    private Dictionary<string, WorkspaceFeatureBuilder.Entry> _featureEntries = new(StringComparer.Ordinal);
+
+    public event Action? Changed;
+
+    public ReadOnlyCollection<WorkspaceMenuItem> Items
+    {
+        get
+        {
+            lock (_overrideLock)
+                return Array.AsReadOnly(_entries.Values.Select(e => e.Item)
+                    .Concat(_featureEntries.Values.Select(e => e.Item)).ToArray());
+        }
+    }
+
+    public Type? GetPageType(string id)
+    {
+        lock (_overrideLock)
+            return _featureEntries.GetValueOrDefault(id)?.Page;
+    }
+
+    public Task OpenAsync(string id, IServiceProvider services)
+    {
+        WorkspaceFeatureBuilder.Entry? entry;
+        lock (_overrideLock)
+            _featureEntries.TryGetValue(id, out entry);
+
+        if (entry?.Action is { } action)
+            return action(services);
+
+        if (entry?.Page is not null)
+            _navigation.RequestContentRoute(WorkspaceDestination.Codex, entry.Item.Route);
+        else if (_entries.ContainsKey(id))
+            Open(id);
+
+        return Task.CompletedTask;
+    }
 
     public void Open(string id)
     {
@@ -86,27 +121,91 @@ internal sealed class WorkspaceMenu
         cancellationToken.ThrowIfCancellationRequested();
         stream.Position = 0;
         var context = new AssemblyLoadContext("CodexDesk.WorkspaceMenu", isCollectible: true);
-        Func<string, string?> resolve;
         try
         {
             var assembly = context.LoadFromStream(stream);
-            var type = assembly.GetType("WorkspaceMenuOverride", throwOnError: true)!;
-            var method = type.GetMethod("Resolve", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static,
-                binder: null, types: [typeof(string)], modifiers: null);
-            resolve = method?.CreateDelegate<Func<string, string?>>()
-                ?? throw new InvalidOperationException("Define public static string? Resolve(string id) on WorkspaceMenuOverride.");
+            var features = assembly.GetExportedTypes()
+                .Where(t => t.IsClass && !t.IsAbstract && typeof(IWorkspaceFeature).IsAssignableFrom(t)).ToArray();
+            if (features.Length == 1)
+            {
+                var feature = (IWorkspaceFeature)Activator.CreateInstance(features[0])!;
+                var id = feature.Id;
+                WorkspaceFeatureBuilder.ValidateId(id);
+                var builder = new WorkspaceFeatureBuilder();
+                feature.Register(builder);
+                var entries = builder.Build();
+                if (entries.Length == 0)
+                    throw new InvalidOperationException("Register at least one page or action.");
+
+                cancellationToken.ThrowIfCancellationRequested();
+                InstallFeature(id, new(context, entries));
+            }
+            else if (features.Length == 0 && assembly.GetType("WorkspaceMenuOverride") is { } legacy)
+            {
+                var method = legacy.GetMethod("Resolve", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static,
+                    binder: null, types: [typeof(string)], modifiers: null);
+                var resolve = method?.CreateDelegate<Func<string, string?>>()
+                    ?? throw new InvalidOperationException("Define public static string? Resolve(string id) on WorkspaceMenuOverride.");
+                SetOverride(new MenuOverride(context, resolve));
+            }
+            else
+            {
+                throw new InvalidOperationException("Define one public IWorkspaceFeature or a WorkspaceMenuOverride.");
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            context.Unload();
+            throw;
         }
         catch (Exception exception)
         {
             context.Unload();
-            return new(false, exception.Message);
+            return new(false, exception.GetBaseException().Message);
         }
 
-        SetOverride(new MenuOverride(context, resolve));
-        return new(true, "Menu override applied in memory.");
+        Changed?.Invoke();
+        return new(true, "Workspace changes applied in memory.");
     }
 
-    internal void ResetOverride() => SetOverride(null);
+    private void InstallFeature(string id, InstalledFeature replacement)
+    {
+        InstalledFeature? previous;
+        lock (_overrideLock)
+        {
+            _features.TryGetValue(id, out previous);
+            var entries = _features.Where(pair => pair.Key != id)
+                .SelectMany(pair => pair.Value.Entries).ToDictionary(entry => entry.Item.Id, StringComparer.Ordinal);
+            foreach (var entry in replacement.Entries)
+            {
+                if (_entries.ContainsKey(entry.Item.Id) || !entries.TryAdd(entry.Item.Id, entry))
+                    throw new InvalidOperationException($"Menu ID '{entry.Item.Id}' is already used.");
+            }
+
+            _features[id] = replacement;
+            _featureEntries = entries;
+        }
+
+        previous?.Context.Unload();
+    }
+
+    internal void ResetOverride()
+    {
+        InstalledFeature[] features;
+        MenuOverride? previous;
+        lock (_overrideLock)
+        {
+            previous = _override;
+            _override = null;
+            features = _features.Values.ToArray();
+            _features.Clear();
+            _featureEntries.Clear();
+        }
+        foreach (var feature in features)
+            feature.Context.Unload();
+        previous?.Context.Unload();
+        Changed?.Invoke();
+    }
 
     private void SetOverride(MenuOverride? replacement)
     {

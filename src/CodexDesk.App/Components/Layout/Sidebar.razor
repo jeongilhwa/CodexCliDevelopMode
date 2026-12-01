@@ -1,5 +1,7 @@
+@implements IDisposable
 @inject WorkspaceNavigationService WorkspaceNavigation
 @inject WorkspaceMenu Menu
+@inject IServiceProvider Services
 
 <aside class="html-sidebar" aria-label="CodexDesk navigation">
     <div class="html-brand"><span>CD</span><strong>CodexDesk</strong><small>Prototype</small></div>
@@ -7,7 +9,7 @@
     <nav>
         @foreach (var item in Menu.Items)
         {
-            <a @key="item.Id" href="@item.Route" @onclick="() => Menu.Open(item.Id)" @onclick:preventDefault>
+            <a @key="item.Id" href="@item.Route" @onclick="() => OpenAsync(item.Id)" @onclick:preventDefault>
                 @item.Icon <span>@item.Label</span>
                 @if (item.Count is { } count)
                 {
@@ -17,12 +19,37 @@
         }
     </nav>
     <nav aria-label="Development tools">
-        <a href="/runtime-menu" @onclick="OpenRuntimeMenu" @onclick:preventDefault>⌘ <span>런타임 메뉴 편집</span></a>
+        <a href="/runtime-menu" @onclick="OpenRuntimeMenu" @onclick:preventDefault>⌘ <span>프로그램 기능편집</span></a>
     </nav>
+    @if (_actionError is not null)
+    {
+        <p role="alert">@_actionError</p>
+    }
     <footer><button type="button">⌕ <span>Quick search</span><kbd>Ctrl K</kbd></button><button type="button" @onclick="OpenSettings">⚙ <span>Settings</span></button><button type="button">? <span>Help</span></button></footer>
 </aside>
 
 @code {
+    private string? _actionError;
+
+    protected override void OnInitialized() => Menu.Changed += OnMenuChanged;
+
+    private void OnMenuChanged() => _ = InvokeAsync(StateHasChanged);
+
+    private async Task OpenAsync(string id)
+    {
+        _actionError = null;
+        try
+        {
+            await Menu.OpenAsync(id, Services);
+        }
+        catch (Exception exception)
+        {
+            _actionError = exception.GetBaseException().Message;
+        }
+    }
+
+    public void Dispose() => Menu.Changed -= OnMenuChanged;
+
     private void OpenSettings() => WorkspaceNavigation.RequestSettings("browser");
 
     private void OpenRuntimeMenu() => WorkspaceNavigation.RequestContentRoute(WorkspaceDestination.Codex, "/runtime-menu");

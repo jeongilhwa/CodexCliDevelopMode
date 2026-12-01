@@ -1,0 +1,70 @@
+.runtime-editor {
+    display: grid;
+    gap: 12px;
+    max-width: 1000px;
+}
+
+.runtime-editor :is(h2, p, pre) {
+    margin: 0;
+}
+
+.runtime-editor header p {
+    margin-top: 4px;
+}
+
+.runtime-editor p {
+    color: #53687b;
+}
+
+.runtime-editor textarea {
+    box-sizing: border-box;
+    width: 100%;
+    padding: 12px;
+    resize: vertical;
+    border: 1px solid #bbcbd9;
+    border-radius: 6px;
+    background: #fbfdff;
+    color: #182b3c;
+    font: 14px/1.5 Consolas, monospace;
+    tab-size: 4;
+}
+
+.runtime-editor .review, .runtime-editor .actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.runtime-editor .actions {
+    flex-wrap: wrap;
+}
+
+.runtime-editor button {
+    min-height: 36px;
+    padding: 6px 12px;
+    border: 1px solid #bbcbd9;
+    border-radius: 6px;
+    background: #fff;
+    color: #23435d;
+}
+
+.runtime-editor button:first-child:enabled {
+    border-color: #0756d2;
+    background: #0756d2;
+    color: white;
+}
+
+.runtime-editor button:disabled {
+    opacity: .55;
+    cursor: default;
+}
+
+.runtime-editor :is(button, textarea, input):focus-visible {
+    outline: 2px solid #0756d2;
+    outline-offset: 2px;
+}
+
+.runtime-editor pre {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}

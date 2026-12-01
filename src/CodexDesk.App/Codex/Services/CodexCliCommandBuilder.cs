@@ -16,6 +16,12 @@ internal static class CodexCliCommandBuilder
 
         args.Add("--json");
         args.Add("--skip-git-repo-check");
+        if (request.IsRoslynDraft)
+        {
+            args.Add("--ephemeral");
+            args.Add("-c");
+            args.Add("approval_policy=never");
+        }
 
         if (!isResume)
         {
