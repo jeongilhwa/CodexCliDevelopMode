@@ -331,14 +331,14 @@ public partial class MainPage : ContentPage
             _ => WorkspaceTab.Codex
         };
 
-        if (MainThread.IsMainThread)
+        void ShowDestination()
         {
+            SetWorkspaceChrome(destination);
             ApplyWorkspaceTab(tab);
         }
-        else
-        {
-            Dispatcher.Dispatch(() => ApplyWorkspaceTab(tab));
-        }
+
+        if (MainThread.IsMainThread) ShowDestination();
+        else Dispatcher.Dispatch(ShowDestination);
     }
 
     private void ApplyWorkspaceTab(WorkspaceTab tab)

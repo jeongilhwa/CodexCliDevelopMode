@@ -53,6 +53,21 @@ public partial class MainPage : ContentPage
         {
             appWindow.TitleBar.ExtendsContentIntoTitleBar = true;
             ApplyTitleBarButtonColors(appWindow.TitleBar);
+            var root = dragRegion.XamlRoot;
+            void UpdateHeaderPosition()
+            {
+                // Keep the full width for the account button. Only native caption
+                // controls extending into the page need clearance above the header.
+                var captionBottom = appWindow.TitleBar.Height / root.RasterizationScale;
+                var rowTop = dragRegion.TransformToVisual(null).TransformPoint(default).Y;
+                var topInset = Math.Max(0, captionBottom - rowTop);
+                headerBlazorWebView.Margin = new Thickness(0, topInset, 0, 0);
+                UpdateWorkspaceHeaderHeight(_workspaceNavigation.CurrentDestination != WorkspaceDestination.Account);
+            }
+            void OnRootChanged(UI.XamlRoot sender, UI.XamlRootChangedEventArgs args) => UpdateHeaderPosition();
+            UpdateHeaderPosition();
+            root.Changed += OnRootChanged;
+            dragRegion.Unloaded += (_, _) => root.Changed -= OnRootChanged;
         }
     }
 
@@ -348,7 +363,8 @@ public partial class MainPage : ContentPage
 
     private IntPtr LowLevelKeyboardProc(int nCode, IntPtr wParam, IntPtr lParam)
     {
-        if (nCode < 0)
+        // Account fields must not feed the workspace shortcut diagnostics.
+        if (nCode < 0 || _workspaceNavigation.CurrentDestination == WorkspaceDestination.Account)
         {
             return CallNextHookEx(_keyboardHookHandle, nCode, wParam, lParam);
         }

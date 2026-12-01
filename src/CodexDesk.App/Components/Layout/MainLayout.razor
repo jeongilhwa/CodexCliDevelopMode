@@ -3,6 +3,12 @@
 @inject NavigationManager Navigation
 @inject WorkspaceNavigationService WorkspaceNavigation
 
+@if (WorkspaceNavigationService.IsAccountRoute(CurrentRoute))
+{
+    <main>@Body</main>
+}
+else
+{
 <div class="prototype-shell main-content-host">
     <aside class="prototype-sidebar" aria-label="CodexDesk navigation">
         <div class="prototype-brand"><span class="prototype-brand-mark">✦</span><strong>CodexDesk</strong><span class="prototype-chip">Prototype</span></div>
@@ -21,12 +27,23 @@
         <main class="prototype-page-content">@Body</main>
     </section>
 </div>
+}
 
 @code {
+    private string CurrentRoute => "/" + Navigation.ToBaseRelativePath(Navigation.Uri);
+
     protected override void OnInitialized()
     {
         WorkspaceNavigation.ContentRouteRequested += OnContentRouteRequested;
+        Navigation.LocationChanged += OnLocationChanged;
+        if (WorkspaceNavigation.CurrentDestination == WorkspaceDestination.Account)
+            Navigation.NavigateTo(WorkspaceNavigationService.AccountRoute);
+        else
+            WorkspaceNavigation.ObserveContentRoute(CurrentRoute);
     }
+
+    private void OnLocationChanged(object? sender, LocationChangedEventArgs args) =>
+        WorkspaceNavigation.ObserveContentRoute("/" + Navigation.ToBaseRelativePath(args.Location));
 
     private void OpenBrowser() => WorkspaceNavigation.Request(WorkspaceDestination.Browser);
 
@@ -36,11 +53,12 @@
 
     private void OnContentRouteRequested(object? sender, string route)
     {
-        _ = InvokeAsync(() => Navigation.NavigateTo(route));
+        _ = InvokeAsync(() => Navigation.NavigateTo(route, replace: WorkspaceNavigationService.IsAccountRoute(CurrentRoute)));
     }
 
     public void Dispose()
     {
         WorkspaceNavigation.ContentRouteRequested -= OnContentRouteRequested;
+        Navigation.LocationChanged -= OnLocationChanged;
     }
 }

@@ -36,4 +36,59 @@ public sealed class WorkspaceNavigationServiceTests
         navigation.TakePendingSettingsTab().Should().Be("browser");
         navigation.TakePendingSettingsTab().Should().BeNull();
     }
+
+    [TestMethod]
+    public void Opening_account_repeatedly_preserves_browser_and_underlying_content_route()
+    {
+        const string previousRoute = "/prompts?filter=recent#saved";
+        var navigation = new WorkspaceNavigationService();
+        var routes = new List<string>();
+        navigation.ContentRouteRequested += (_, route) => routes.Add(route);
+        navigation.ObserveContentRoute(previousRoute);
+        navigation.Request(WorkspaceDestination.Browser);
+
+        navigation.OpenAccount();
+        navigation.ObserveContentRoute("/login");
+        navigation.OpenAccount();
+
+        navigation.CurrentDestination.Should().Be(WorkspaceDestination.Account);
+        routes.Should().Contain("/login");
+        navigation.ReturnFromAccount();
+        navigation.CurrentDestination.Should().Be(WorkspaceDestination.Browser);
+        routes.Last().Should().Be(previousRoute);
+    }
+
+    [TestMethod]
+    public void Direct_login_route_uses_account_destination_and_can_return_to_workspace()
+    {
+        var navigation = new WorkspaceNavigationService();
+        var routes = new List<string>();
+        navigation.ContentRouteRequested += (_, route) => routes.Add(route);
+
+        navigation.ObserveContentRoute("/login/?from=header#account");
+
+        navigation.CurrentDestination.Should().Be(WorkspaceDestination.Account);
+        routes.Should().BeEmpty();
+        navigation.ReturnFromAccount();
+        navigation.CurrentDestination.Should().Be(WorkspaceDestination.Codex);
+        routes.Should().Equal("/");
+    }
+
+    [TestMethod]
+    public void History_navigation_away_from_login_remembers_the_new_workspace_route()
+    {
+        var navigation = new WorkspaceNavigationService();
+        var routes = new List<string>();
+        navigation.ContentRouteRequested += (_, route) => routes.Add(route);
+        navigation.ObserveContentRoute("/overview");
+        navigation.OpenAccount();
+        navigation.ObserveContentRoute("/login");
+
+        navigation.ObserveContentRoute("/chat");
+
+        navigation.CurrentDestination.Should().Be(WorkspaceDestination.Codex);
+        navigation.OpenAccount();
+        navigation.ReturnFromAccount();
+        routes.Last().Should().Be("/chat");
+    }
 }

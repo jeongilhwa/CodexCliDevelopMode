@@ -1,3 +1,4 @@
+using CodexDesk.Accounts;
 using InterceptKit.Core;
 using InterceptKit.Presentation;
 using InterceptKit.WebView;
@@ -39,6 +40,16 @@ public static class MauiProgram
 		builder.Services.AddSingleton<IInterceptDecisionSink>(static services => services.GetRequiredService<WebView2InterceptController>());
 		builder.Services.AddSingleton<InterceptWorkspaceService>();
 		builder.Services.AddSingleton<WebViewInterceptPanelState>();
+		builder.Services.AddSingleton(_ => new LocalAccountStore(Path.Combine(
+			Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "CodexDesk", "Accounts")));
+		builder.Services.AddSingleton(_ => new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }));
+		builder.Services.AddSingleton(services => new GoogleSignIn(
+			services.GetRequiredService<HttpClient>(),
+			uri => MainThread.InvokeOnMainThreadAsync(() => Launcher.Default.OpenAsync(uri)),
+			Environment.GetEnvironmentVariable("CODEXDESK_GOOGLE_CLIENT_ID"),
+			Environment.GetEnvironmentVariable("CODEXDESK_GOOGLE_CLIENT_SECRET")));
+		builder.Services.AddSingleton<ISecureStorage>(_ => SecureStorage.Default);
+		builder.Services.AddSingleton<AccountSession>();
 		builder.Services.AddSingleton<MainPage>();
 		builder.Services.AddMauiBlazorWebView();
 

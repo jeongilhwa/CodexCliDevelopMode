@@ -1,13 +1,25 @@
 @implements IDisposable
+@using CodexDesk.Accounts
+@inject AccountSession Session
 @inject WorkspaceNavigationService WorkspaceNavigation
 
 <header class="html-workspace-header">
     <div><p>CODEX DESK / LOCAL AGENT</p><h1>@Title</h1></div>
-    <div><span><i></i>@Status</span><button type="button" aria-label="Settings" @onclick="OpenSettings">⚙</button><b>C</b></div>
+    <div>
+        <span><i></i>@Status</span>
+        <button type="button" aria-label="Settings" @onclick="OpenSettings">⚙</button>
+        <button class="account-button" type="button" disabled="@(!_ready)"
+                aria-label="@AccountLabel" title="@AccountLabel" @onclick="WorkspaceNavigation.OpenAccount">@Initial</button>
+    </div>
 </header>
 
 @code {
     private WorkspaceDestination _destination = WorkspaceDestination.Codex;
+    private bool _ready;
+    private string AccountLabel => Session.Current is { } profile ? $"내 계정 · {profile.Email}" : "로그인 또는 회원가입";
+    private string Initial => Session.Current is { } profile && profile.Email.Length > 0
+        ? System.Globalization.StringInfo.GetNextTextElement(profile.Email).ToUpperInvariant()
+        : "C";
 
     private string Title => _destination switch
     {
@@ -25,11 +37,16 @@
 
     private void OpenSettings() => WorkspaceNavigation.RequestSettings("browser");
 
-    protected override void OnInitialized()
+    protected override async Task OnInitializedAsync()
     {
         _destination = WorkspaceNavigation.CurrentDestination;
         WorkspaceNavigation.DestinationRequested += OnDestinationRequested;
+        Session.Changed += OnAccountChanged;
+        await Session.RestoreAsync();
+        _ready = true;
     }
+
+    private void OnAccountChanged() => _ = InvokeAsync(StateHasChanged);
 
     private void OnDestinationRequested(object? sender, WorkspaceDestination destination) =>
         _ = InvokeAsync(() =>
@@ -38,5 +55,9 @@
             StateHasChanged();
         });
 
-    public void Dispose() => WorkspaceNavigation.DestinationRequested -= OnDestinationRequested;
+    public void Dispose()
+    {
+        WorkspaceNavigation.DestinationRequested -= OnDestinationRequested;
+        Session.Changed -= OnAccountChanged;
+    }
 }

@@ -1,0 +1,187 @@
+@page "/login"
+@using CodexDesk.Accounts
+@implements IDisposable
+@inject AccountSession Session
+@inject WorkspaceNavigationService WorkspaceNavigation
+
+<div class="account-page" lang="ko">
+    <header class="account-bar">
+        <div class="wordmark"><span class="brand-mark" aria-hidden="true">CD</span>CodexDesk</div>
+        <button class="workspace-link" type="button" @onclick="Leave" disabled="@(_busy && !_googlePending)">
+            <span aria-hidden="true">←</span> 작업 공간으로
+        </button>
+    </header>
+    <div class="account-columns">
+        <section class="introduction" aria-labelledby="intro-heading">
+            <h1 id="intro-heading">CodexDesk로 <br />작업 시작하기</h1>
+            <p>코드 대화부터 브라우저 분석까지, 필요한 도구를 한 작업 공간에서 이용하세요.</p>
+            <ul>
+                <li>Codex와 대화하며 코드를 살펴보고 수정하세요.</li>
+                <li>브라우저 스냅샷과 네트워크 요청을 분석하세요.</li>
+                <li>자주 쓰는 프롬프트를 저장하고 다시 사용하세요.</li>
+            </ul>
+        </section>
+        <section class="account-actions" aria-labelledby="account-heading">
+            @if (!_ready)
+            {
+                <h2 id="account-heading">계정 확인 중</h2>
+                <p role="status">로그인 정보를 불러오고 있습니다.</p>
+            }
+            else if (Session.Current is { } profile)
+            {
+                <h2 id="account-heading">내 계정</h2>
+                <p class="profile-email">@profile.Email</p>
+                <button type="button" class="action outline" disabled="@_busy" @onclick="SignOutAsync">로그아웃</button>
+            }
+            else if (_mode == LoginMode.Choose)
+            {
+                <h2 id="account-heading" tabindex="-1" @ref="_heading">CodexDesk에 로그인</h2>
+                <div class="methods">
+                    <button type="button" class="action google" disabled="@_busy" @onclick="GoogleAsync">
+                        <span class="provider-icon"><img src="images/google_signin.png" alt="" width="20" height="20" /></span>
+                        Google로 계속하기
+                    </button>
+                    <button type="button" class="action outline" disabled="@_busy" @onclick="() => SelectMode(LoginMode.Email)">
+                        <span class="mail-icon" aria-hidden="true"></span> 이메일로 계속하기
+                    </button>
+                    <div class="divide" aria-hidden="true"></div>
+                    <button type="button" class="action create" disabled="@_busy" @onclick="() => SelectMode(LoginMode.Register)">새 계정 만들기</button>
+                </div>
+            }
+            else
+            {
+                <button class="mode-back" type="button" disabled="@_busy" @onclick="() => SelectMode(LoginMode.Choose)">← 로그인 방법</button>
+                <h2 id="account-heading">@(_mode == LoginMode.Register ? "새 계정 만들기" : "이메일로 로그인")</h2>
+                @if (_mode == LoginMode.Register)
+                {
+                    <p class="form-note">이 PC의 Windows 사용자 전용 계정입니다.</p>
+                }
+                <form class="email-form" @onsubmit="SubmitAsync" @onsubmit:preventDefault>
+                    <label for="account-email">이메일 (아이디)</label>
+                    <input id="account-email" @ref="_emailInput" type="email" required maxlength="254" autocomplete="username"
+                           spellcheck="false" autocapitalize="none" disabled="@_busy" @bind="_email" @bind:event="oninput" />
+                    <label for="account-password">비밀번호</label>
+                    <input id="account-password" type="password" required maxlength="128" minlength="@(_mode == LoginMode.Register ? 12 : 1)"
+                           autocomplete="@(_mode == LoginMode.Register ? "new-password" : "current-password")"
+                           placeholder="@(_mode == LoginMode.Register ? "12자 이상" : null)" disabled="@_busy" @bind="_password" @bind:event="oninput" />
+                    @if (_mode == LoginMode.Register)
+                    {
+                        <label for="account-confirm">비밀번호 확인</label>
+                        <input id="account-confirm" type="password" required maxlength="128" autocomplete="new-password"
+                               disabled="@_busy" @bind="_confirmation" @bind:event="oninput" />
+                    }
+                    <button type="submit" class="action primary" disabled="@_busy">@(_mode == LoginMode.Register ? "계정 만들기" : "로그인")</button>
+                </form>
+            }
+            @if (_busy)
+            {
+                <p class="feedback" role="status">@_progress</p>
+            }
+            @if (_error is not null)
+            {
+                <p class="feedback error" role="alert">@_error</p>
+            }
+        </section>
+    </div>
+</div>
+
+@code {
+    private enum LoginMode { Choose, Email, Register }
+    private readonly CancellationTokenSource _lifetime = new();
+    private LoginMode _mode;
+    private ElementReference _emailInput, _heading;
+    private string _email = string.Empty, _password = string.Empty, _confirmation = string.Empty;
+    private string? _progress, _error;
+    private bool _ready, _busy, _googlePending, _focusPending;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await Session.RestoreAsync();
+        _ready = true;
+    }
+
+    private void SelectMode(LoginMode mode)
+    {
+        _mode = mode;
+        _password = _confirmation = string.Empty;
+        _error = null;
+        _focusPending = true;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!_focusPending || _lifetime.IsCancellationRequested) return;
+        _focusPending = false;
+        await (_mode == LoginMode.Choose ? _heading : _emailInput).FocusAsync();
+    }
+
+    private Task SubmitAsync()
+    {
+        if (_mode != LoginMode.Register)
+            return RunAsync(() => Session.SignInAsync(_email, _password), "로그인 중입니다.");
+        if (_password != _confirmation)
+        {
+            _error = "입력한 비밀번호가 서로 다릅니다.";
+            return Task.CompletedTask;
+        }
+        return RunAsync(() => Session.RegisterAsync(_email, _password), "계정을 만드는 중입니다.");
+    }
+
+    private async Task GoogleAsync()
+    {
+        if (_busy) return;
+        _googlePending = true;
+        try
+        {
+            await RunAsync(() => Session.SignInWithGoogleAsync(_lifetime.Token), "기본 브라우저에서 Google 로그인을 완료하세요.");
+        }
+        finally
+        {
+            _googlePending = false;
+        }
+    }
+
+    private Task SignOutAsync() => RunAsync(Session.SignOutAsync, "로그아웃 중입니다.");
+
+    private async Task RunAsync(Func<Task> action, string progress)
+    {
+        if (_busy || _lifetime.IsCancellationRequested) return;
+        _busy = true;
+        _error = null;
+        _progress = progress;
+        try
+        {
+            await action();
+            if (!_lifetime.IsCancellationRequested) Leave();
+        }
+        catch (OperationCanceledException)
+        {
+            _error = "요청이 취소되었습니다. 다시 시도해 주세요.";
+        }
+        catch (InvalidOperationException ex)
+        {
+            _error = ex.Message;
+        }
+        catch (Exception)
+        {
+            _error = "요청을 완료할 수 없습니다. 잠시 후 다시 시도해 주세요.";
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private void Leave()
+    {
+        _lifetime.Cancel();
+        WorkspaceNavigation.ReturnFromAccount();
+    }
+
+    public void Dispose()
+    {
+        _lifetime.Cancel();
+        _lifetime.Dispose();
+        _password = _confirmation = string.Empty;
+    }
+}

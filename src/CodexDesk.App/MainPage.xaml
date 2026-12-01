@@ -37,6 +37,7 @@
             </BlazorWebView.RootComponents>
         </BlazorWebView>
 
+        <BoxView Grid.Column="1" Grid.Row="0" Color="White" InputTransparent="True" />
         <BlazorWebView x:Name="headerBlazorWebView"
                        Grid.Column="1"
                        Grid.Row="0"
