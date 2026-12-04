@@ -1,0 +1,28 @@
+.composer { border-bottom: 1px solid var(--p-line); color: var(--p-ink); }
+.composer-heading, .composer-result header { display: flex; align-items: center; gap: 12px; }
+.composer-heading { justify-content: space-between; padding: 12px 16px; border-bottom: 1px solid var(--p-line); background: #f3f8fc; }
+.composer-heading h3 { margin: 0; font-size: 16px; }
+.composer-heading button { min-height: 30px; font-size: 12px; }
+.composer form, .composer-result { padding: 14px 16px; }
+.composer fieldset { display: grid; gap: 12px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.composer-address, .composer-editors { display: grid; gap: 12px; }
+.composer-address { grid-template-columns: 110px minmax(0, 1fr); }
+.composer-editors { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.composer label, .composer-result h5 { display: grid; align-content: start; gap: 5px; margin: 0; color: #365169; font: inherit; font-size: 12px; font-weight: 650; }
+.composer input, .composer select, .composer textarea, .composer-result pre { width: 100%; min-width: 0; padding: 8px 10px; border: 1px solid #cbd9e5; border-radius: 6px; color: #233d55; background: #fff; font: 12px/1.5 Consolas, "Cascadia Code", monospace; }
+.composer input, .composer select { min-height: 36px; }
+.composer textarea { resize: vertical; min-height: 5em; }
+.composer input:focus-visible, .composer select:focus-visible, .composer textarea:focus-visible, .composer button:focus-visible, .composer pre:focus-visible { outline: 2px solid var(--p-blue); outline-offset: 1px; }
+.composer-send { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 10px; margin-top: 12px; }
+.composer-send small { flex: 1 1 210px; color: #526a7e; font-size: 11px; }
+.composer-send span { color: #526a7e; font-size: 12px; }
+.composer-error { margin: 0 16px 14px; overflow-wrap: anywhere; color: #993345; font-size: 12px; }
+.composer-result { border-top: 1px solid var(--p-line); background: #f3f9fd; }
+.composer-result header { margin-bottom: 10px; }
+.composer-result h4 { margin: 0; font-size: 14px; }
+.composer-result strong { color: #365169; font: 600 12px/1.5 Consolas, "Cascadia Code", monospace; }
+.composer-result pre { max-height: 280px; margin: 5px 0 0; overflow: auto; overflow-wrap: anywhere; white-space: pre-wrap; }
+@media (max-width: 680px) {
+    .composer-editors { grid-template-columns: minmax(0, 1fr); }
+    .composer-address { grid-template-columns: 100px minmax(0, 1fr); gap: 8px; }
+}

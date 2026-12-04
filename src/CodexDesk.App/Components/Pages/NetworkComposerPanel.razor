@@ -1,0 +1,155 @@
+@implements IDisposable
+
+<section class="composer" aria-labelledby="composer-heading">
+    <header class="composer-heading">
+        <h3 id="composer-heading">Composer</h3>
+        <button type="button" class="prototype-ghost-button" @onclick="OnClose">Close</button>
+    </header>
+    <form @onsubmit="SendAsync" @onsubmit:preventDefault>
+        <fieldset disabled="@(_pending is not null)">
+            <div class="composer-address">
+                <label>Method
+                    <select @bind="_selectedMethod">
+                        @foreach (var method in Methods)
+                        {
+                            <option value="@method">@method</option>
+                        }
+                        <option value="@string.Empty">Custom…</option>
+                    </select>
+                </label>
+                <label>URL
+                    <input type="text" @ref="_urlInput" required @bind="_url" @bind:event="oninput" placeholder="https://example.com/api" spellcheck="false" autocomplete="off" />
+                </label>
+            </div>
+            @if (string.IsNullOrEmpty(_selectedMethod))
+            {
+                <label>Custom method
+                    <input type="text" required @bind="_customMethod" @bind:event="oninput" spellcheck="false" autocomplete="off" />
+                </label>
+            }
+            <div class="composer-editors">
+                <label>Request headers
+                    <textarea rows="7" @bind="_headers" spellcheck="false" placeholder="Accept: application/json"></textarea>
+                </label>
+                <label>Request body
+                    <textarea rows="7" @bind="_body" spellcheck="false"></textarea>
+                </label>
+            </div>
+        </fieldset>
+        <div class="composer-send">
+            <small>Enter one header per line. Include Cookie for session requests. Content-Length is calculated when sending.</small>
+            @if (_pending is not null)
+            {
+                <span role="status">Sending…</span>
+                <button type="button" class="prototype-ghost-button" @onclick="Cancel">Cancel</button>
+            }
+            else
+            {
+                <button type="submit" class="prototype-primary-button">Send request</button>
+            }
+        </div>
+    </form>
+    @if (_error is not null)
+    {
+        <p class="composer-error" role="alert">@_error</p>
+    }
+    @if (_response is { } result)
+    {
+        <section class="composer-result" aria-label="Composer response">
+            <header><h4>Response</h4><strong role="status">@result.Status</strong></header>
+            <div class="composer-editors">
+                <div>
+                    <h5>Response headers</h5>
+                    <pre tabindex="0" aria-label="Response headers">@(result.Headers.Length == 0 ? "No response headers." : result.Headers)</pre>
+                </div>
+                <div>
+                    <h5>Response body</h5>
+                    <pre tabindex="0" aria-label="Response body">@(result.Body.Length == 0 ? "Empty body." : result.Body)</pre>
+                </div>
+            </div>
+        </section>
+    }
+</section>
+
+@code {
+    [Parameter] public NetworkCaptureRow? Source { get; set; }
+    [Parameter] public string BaseUrl { get; set; } = string.Empty;
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    private static readonly string[] Methods = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "TRACE", "CONNECT"];
+    private string _selectedMethod = "GET";
+    private string _customMethod = string.Empty;
+    private string _url = string.Empty;
+    private string _headers = string.Empty;
+    private string _body = string.Empty;
+    private string? _error;
+    private NetworkComposerResponse? _response;
+    private CancellationTokenSource? _pending;
+    private ElementReference _urlInput;
+
+    protected override void OnInitialized()
+    {
+        if (Source is { } entry)
+        {
+            if (Methods.Contains(entry.Method))
+            {
+                _selectedMethod = entry.Method;
+            }
+            else
+            {
+                _selectedMethod = string.Empty;
+                _customMethod = entry.Method;
+            }
+            _url = entry.Url;
+            _headers = entry.RequestHeaders == "-" ? string.Empty : entry.RequestHeaders;
+            _body = entry.RequestBody;
+        }
+        else if (Uri.TryCreate(BaseUrl, UriKind.Absolute, out var current) && current.Scheme is "http" or "https")
+        {
+            _url = BaseUrl;
+        }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender) await _urlInput.FocusAsync();
+    }
+
+    private async Task SendAsync()
+    {
+        if (_pending is not null) return;
+        _response = null;
+        _error = null;
+        var address = _url.Trim();
+        Uri.TryCreate(BaseUrl, UriKind.Absolute, out var baseUri);
+        if (address.Length == 0 || !Uri.TryCreate(baseUri, address, out var url) || url.Scheme is not ("http" or "https"))
+        {
+            _error = "Enter an HTTP or HTTPS URL, or a relative URL for the current browser page.";
+            return;
+        }
+
+        using var pending = new CancellationTokenSource();
+        _pending = pending;
+        try
+        {
+            var method = string.IsNullOrEmpty(_selectedMethod) ? _customMethod : _selectedMethod;
+            _response = await NetworkRequestComposer.SendAsync(method, url, _headers, _body, pending.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            _error = pending.IsCancellationRequested ? "Request canceled." : "Request timed out.";
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _pending = null;
+        }
+    }
+
+    private void Cancel() => _pending?.Cancel();
+
+    public void Dispose() => Cancel();
+}

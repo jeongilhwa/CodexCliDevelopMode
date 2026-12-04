@@ -29,6 +29,7 @@
             <span>@CaptureStatus</span>
         </div>
         <div class="network-action-row">
+            <button type="button" class="prototype-ghost-button" @ref="_composerButton" @onclick="() => OpenComposer(null)">@(_composerOpen ? "New request" : "Composer")</button>
             <button type="button" class="prototype-ghost-button" @onclick="ClearCapture" disabled="@(entries.Count == 0)">Clear</button>
             <button type="button" class="prototype-primary-button" @onclick="ToggleCapture">@(NetworkCaptureState.IsCapturing ? "Stop capture" : "Start capture")</button>
         </div>
@@ -42,6 +43,10 @@
     </section>
 
     <section class="network-workspace" aria-label="Network capture workspace">
+        @if (_composerOpen)
+        {
+            <NetworkComposerPanel @key="_composerVersion" Source="_composerSource" BaseUrl="@_composerBaseUrl" OnClose="CloseComposerAsync" />
+        }
         <details class="network-session">
             <summary>
                 <span class="network-session-icon" aria-hidden="true">⌁</span>
@@ -99,7 +104,8 @@
                 {
                     <div class="network-context-dismiss" @onclick="CloseContextMenu"></div>
                     <div class="network-context-menu" style="@ContextMenuStyle" role="menu" aria-label="Request actions" @onkeydown="HandleContextMenuKeyDown">
-                        <button type="button" role="menuitem" @ref="_contextMenuButton" @onclick="() => CopyUrlAsync(menu.Url)">Copy URL</button>
+                        <button type="button" role="menuitem" @ref="_contextMenuButton" @onclick="() => OpenComposer(menu.Entry)">Edit in Composer</button>
+                        <button type="button" role="menuitem" @onclick="() => CopyUrlAsync(menu.Entry.Url)">Copy URL</button>
                     </div>
                 }
             </section>
@@ -108,7 +114,7 @@
                 @if (selectedEntry is { } selected)
                 {
                     <header class="network-inspector-heading">
-                        <p>REQUEST DETAILS</p>
+                        <div class="network-inspector-actions"><p>REQUEST DETAILS</p><button type="button" class="prototype-ghost-button" @onclick="() => OpenComposer(selected)">Edit in Composer</button></div>
                         <div><span class="network-method">@selected.Method</span><h3 title="@selected.Url">@selected.Path</h3></div>
                         <small title="@selected.Url">@selected.Url</small>
                     </header>
@@ -224,8 +230,13 @@
     private int? _selectedSequence;
     private ElementReference _requestList;
     private ElementReference _contextMenuButton;
-    private (int Sequence, string Url, int X, int Y)? _contextMenu;
+    private (NetworkCaptureRow Entry, int X, int Y)? _contextMenu;
     private bool _focusContextMenu;
+    private bool _composerOpen;
+    private int _composerVersion;
+    private NetworkCaptureRow? _composerSource;
+    private string _composerBaseUrl = string.Empty;
+    private ElementReference _composerButton;
     private readonly HashSet<int> _checkedSequences = [];
     private DetailView _requestView = DetailView.Headers;
     private DetailView _responseView = DetailView.Headers;
@@ -406,14 +417,30 @@
 
     private void SelectEntry(int sequence) => _selectedSequence = sequence;
 
+    private void OpenComposer(NetworkCaptureRow? source)
+    {
+        CloseContextMenu();
+        _composerSource = source;
+        _composerBaseUrl = BrowserState.CurrentUrl;
+        _composerVersion++;
+        _composerOpen = true;
+    }
+
+    private async Task CloseComposerAsync()
+    {
+        _composerOpen = false;
+        _composerSource = null;
+        await _composerButton.FocusAsync();
+    }
+
     private string ContextMenuStyle => _contextMenu is { } menu
-        ? $"left: min({menu.X}px, calc(100vw - 180px)); top: min({menu.Y}px, calc(100vh - 52px));"
+        ? $"left: min({menu.X}px, calc(100vw - 180px)); top: min({menu.Y}px, calc(100vh - 80px));"
         : string.Empty;
 
     private void ShowContextMenu(MouseEventArgs e, NetworkCaptureRow entry)
     {
         _selectedSequence = entry.Sequence;
-        _contextMenu = (entry.Sequence, entry.Url, Math.Max(0, (int)e.ClientX), Math.Max(0, (int)e.ClientY));
+        _contextMenu = (entry, Math.Max(0, (int)e.ClientX), Math.Max(0, (int)e.ClientY));
         _focusContextMenu = true;
     }
 
@@ -429,7 +456,7 @@
     {
         if (e.Key != "Escape" || _contextMenu is not { } menu) return;
         CloseContextMenu();
-        await JS.InvokeVoidAsync("codexDesk.focusNetworkRequest", _requestList, menu.Sequence);
+        await JS.InvokeVoidAsync("codexDesk.focusNetworkRequest", _requestList, menu.Entry.Sequence);
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)

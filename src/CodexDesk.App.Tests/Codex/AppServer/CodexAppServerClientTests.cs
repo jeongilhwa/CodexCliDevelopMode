@@ -10,6 +10,42 @@ namespace CodexDesk.Tests.Codex.AppServer;
 public sealed class CodexAppServerClientTests
 {
     [TestMethod]
+    public async Task Stop_should_send_both_identifiers_assigned_by_the_server()
+    {
+        const string script = """
+            [Console]::ReadLine() | Out-Null
+            [Console]::Out.WriteLine('{"id":1,"result":{}}')
+            [Console]::ReadLine() | Out-Null
+            [Console]::ReadLine() | Out-Null
+            [Console]::Out.WriteLine('{"id":2,"result":{"thread":{"id":"selected-thread"}}}')
+            [Console]::ReadLine() | Out-Null
+            [Console]::Out.WriteLine('{"id":3,"result":{"turn":{"id":"current-turn"}}}')
+            $interrupt = [Console]::ReadLine()
+            [Console]::Out.WriteLine('{"method":"test/interrupt","params":' + $interrupt + '}')
+            [Console]::Out.WriteLine('{"id":4,"result":{}}')
+            while ($null -ne [Console]::ReadLine()) { }
+            """;
+        await using var client = new CodexAppServerClient(new ScriptProcessFactory(script));
+        using var chat = new CodexDesk.Services.CodexAppServerChatService(client);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        var received = new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.EventReceived += (_, e) =>
+        {
+            if (e.Method == "test/interrupt") received.TrySetResult(e.Parameters);
+        };
+        var threadId = await chat.StartTurnAsync(new("Hello", ".", "codex", null, null, true), timeout.Token);
+
+        await chat.InterruptAsync(threadId, timeout.Token);
+
+        var envelope = await received.Task.WaitAsync(timeout.Token);
+        envelope.GetProperty("method").GetString().Should().Be("turn/interrupt");
+        var parameters = envelope.GetProperty("params");
+        parameters.GetProperty("threadId").GetString().Should().Be("selected-thread");
+        parameters.TryGetProperty("turnId", out var turnId).Should().BeTrue();
+        turnId.GetString().Should().Be("current-turn");
+    }
+
+    [TestMethod]
     [DataRow(null)]
     [DataRow("{\"command\":\"dotnet test\"}")]
     public async Task Server_requests_should_be_raised_before_matching_client_responses(string? parameters)
@@ -100,12 +136,13 @@ public sealed class CodexAppServerClientTests
             type = "object", properties = new { url = new { type = "string" } }, required = new[] { "url" }
         });
         var thread = await client.StartThreadAsync(
-            "gpt-test", timeout.Token, [new CodexDynamicToolSpec("browser_navigate", "Open a URL in WebView2", schema)]);
+            "gpt-test", timeout.Token, [new CodexDynamicToolSpec("browser_navigate", "Open a URL in WebView2", schema)], Environment.CurrentDirectory);
         var requests = (await received.Task.WaitAsync(timeout.Token)).Parameters;
 
         thread.GetProperty("thread").GetProperty("id").GetString().Should().Be("thread-test");
         requests.GetProperty("initialize").GetProperty("params").GetProperty("capabilities")
             .GetProperty("experimentalApi").GetBoolean().Should().BeTrue();
+        requests.GetProperty("threadStart").GetProperty("params").GetProperty("cwd").GetString().Should().Be(Environment.CurrentDirectory);
         var tool = requests.GetProperty("threadStart").GetProperty("params").GetProperty("dynamicTools")[0];
         tool.GetProperty("type").GetString().Should().Be("function");
         tool.GetProperty("name").GetString().Should().Be("browser_navigate");

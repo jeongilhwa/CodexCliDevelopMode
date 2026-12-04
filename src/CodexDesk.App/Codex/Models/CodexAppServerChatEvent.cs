@@ -23,6 +23,7 @@ public enum CodexAppServerChatEventKind
     TurnFailed,
     /// <summary>The server confirmed interruption.</summary>
     TurnInterrupted,
+    StopFailed,
     /// <summary>The user must resolve a server approval request.</summary>
     ApprovalRequired,
     /// <summary>An approval response was sent successfully.</summary>

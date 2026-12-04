@@ -62,13 +62,13 @@ public sealed class CodexAppServerClient(ICodexAppServerProcessStartInfoFactory 
         }
         catch
         {
-            await DisposeAsync().ConfigureAwait(false);
+            await StopProcessAsync().ConfigureAwait(false);
             throw;
         }
     }
 
     /// <inheritdoc />
-    public Task<JsonElement> StartThreadAsync(string? model = null, CancellationToken cancellationToken = default, IReadOnlyList<CodexDynamicToolSpec>? dynamicTools = null)
+    public Task<JsonElement> StartThreadAsync(string? model = null, CancellationToken cancellationToken = default, IReadOnlyList<CodexDynamicToolSpec>? dynamicTools = null, string? workspace = null)
     {
         var tools = dynamicTools?.Select(tool => new
         {
@@ -77,8 +77,23 @@ public sealed class CodexAppServerClient(ICodexAppServerProcessStartInfoFactory 
             description = tool.Description,
             inputSchema = tool.InputSchema
         }).ToArray();
-        return SendRequestAsync("thread/start", new { model, dynamicTools = tools }, cancellationToken);
+        return SendRequestAsync("thread/start", new { model, dynamicTools = tools, cwd = workspace is null ? null : Path.GetFullPath(workspace) }, cancellationToken);
     }
+
+    /// <inheritdoc />
+    public Task<JsonElement> ListThreadsAsync(string workspace, string? cursor, CancellationToken cancellationToken = default) =>
+        SendRequestAsync("thread/list", new
+        {
+            cwd = Path.GetFullPath(workspace),
+            cursor,
+            limit = 30,
+            sortKey = "updated_at",
+            sourceKinds = new[] { "appServer", "cli", "vscode", "exec" }
+        }, cancellationToken);
+
+    /// <inheritdoc />
+    public Task<JsonElement> ReadThreadAsync(string threadId, CancellationToken cancellationToken = default) =>
+        SendRequestAsync("thread/read", new { threadId, includeTurns = true }, cancellationToken);
 
     /// <inheritdoc />
     public Task<JsonElement> ResumeThreadAsync(string threadId, CancellationToken cancellationToken = default)
@@ -96,14 +111,21 @@ public sealed class CodexAppServerClient(ICodexAppServerProcessStartInfoFactory 
     }
 
     /// <inheritdoc />
-    public async Task InterruptTurnAsync(string threadId, CancellationToken cancellationToken = default)
+    public async Task InterruptTurnAsync(string threadId, string turnId, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(threadId);
-        await SendRequestAsync("turn/interrupt", new { threadId }, cancellationToken).ConfigureAwait(false);
+        ArgumentException.ThrowIfNullOrWhiteSpace(turnId);
+        await SendRequestAsync("turn/interrupt", new { threadId, turnId }, cancellationToken).ConfigureAwait(false);
     }
 
     /// <inheritdoc />
     public async ValueTask DisposeAsync()
+    {
+        await StopProcessAsync().ConfigureAwait(false);
+        _writeLock.Dispose();
+    }
+
+    private async Task StopProcessAsync()
     {
         _readerCancellation?.Cancel();
         _readerCancellation?.Dispose();
@@ -127,7 +149,6 @@ public sealed class CodexAppServerClient(ICodexAppServerProcessStartInfoFactory 
         }
 
         FailPendingRequests(new ObjectDisposedException(nameof(CodexAppServerClient)));
-        _writeLock.Dispose();
     }
 
     private async Task<JsonElement> SendRequestAsync(string method, object parameters, CancellationToken cancellationToken)
@@ -190,6 +211,8 @@ public sealed class CodexAppServerClient(ICodexAppServerProcessStartInfoFactory 
             {
                 HandleServerMessage(line);
             }
+            if (!cancellationToken.IsCancellationRequested)
+                FailPendingRequests(new EndOfStreamException("Codex app-server closed its output stream."));
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {

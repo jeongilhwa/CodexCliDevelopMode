@@ -26,7 +26,10 @@ internal static class WebViewNetworkHeaderPreviewSupport
                 _ => pair.Value.ToJsonString()
             };
 
-            lines.Add($"{pair.Key}: {value}");
+            foreach (var fieldValue in value.Split('\n'))
+            {
+                lines.Add($"{pair.Key}: {fieldValue.TrimEnd('\r')}");
+            }
         }
 
         return lines.Count == 0 ? "-" : string.Join("\n", lines);
@@ -34,33 +37,25 @@ internal static class WebViewNetworkHeaderPreviewSupport
 
     public static string MergeHeaderPreviews(string? primary, string? secondary)
     {
-        var lines = new List<string>();
-        var seenHeaderNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-        AddLines(lines, seenHeaderNames, primary);
-        AddLines(lines, seenHeaderNames, secondary);
+        var lines = VisibleHeaderLines(primary).ToList();
+        var primaryNames = lines.Select(ExtractHeaderName).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        lines.AddRange(VisibleHeaderLines(secondary).Where(line => !primaryNames.Contains(ExtractHeaderName(line))));
 
         return lines.Count == 0 ? "-" : string.Join("\n", lines);
     }
 
-    private static void AddLines(List<string> target, HashSet<string> seenHeaderNames, string? source)
+    private static IEnumerable<string> VisibleHeaderLines(string? source)
     {
         if (string.IsNullOrWhiteSpace(source) || source.Trim() == "-")
         {
-            return;
+            yield break;
         }
 
         foreach (var line in source.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
         {
-            var headerName = ExtractHeaderName(line);
-            if (ShouldHideHeader(headerName))
+            if (!ShouldHideHeader(ExtractHeaderName(line)))
             {
-                continue;
-            }
-
-            if (seenHeaderNames.Add(headerName))
-            {
-                target.Add(line);
+                yield return line;
             }
         }
     }

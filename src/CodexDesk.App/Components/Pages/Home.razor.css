@@ -1149,3 +1149,12 @@ button:disabled {
 .message.assistant { border: 1px solid #d5e2ee; background: #f7fbff; color: #1d3448; }
 .message.assistant header { color: #526b7d; }
 .message.assistant pre { color: #1d3448; }
+
+.history-open { margin-left: auto; flex-shrink: 0; }
+.history-header, .history-list button { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+.history-header h2 { margin: 0; }
+.history-list { list-style: none; padding: 0; }
+.history-list li + li { margin-top: .35rem; }
+.history-list button { width: 100%; text-align: left; }
+.history-list span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.history-list time { flex-shrink: 0; font-size: .8rem; }

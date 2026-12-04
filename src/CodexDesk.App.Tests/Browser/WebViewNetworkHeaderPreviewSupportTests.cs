@@ -8,6 +8,26 @@ using System.Text.Json.Nodes;
 public sealed class WebViewNetworkHeaderPreviewSupportTests
 {
     [TestMethod]
+    public void ToHeaderLines_ExpandsRepeatedFieldValuesIntoNamedLines()
+    {
+        var headers = new JsonObject { ["X-Note"] = "first\nsecond: detail" };
+
+        var preview = WebViewNetworkHeaderPreviewSupport.ToHeaderLines(headers);
+
+        preview.Should().Be("X-Note: first\nX-Note: second: detail");
+    }
+
+    [TestMethod]
+    public void MergeHeaderPreviews_PreservesRepeatedFieldsFromEachSourceWithoutDuplicatingSharedHeaders()
+    {
+        var merged = WebViewNetworkHeaderPreviewSupport.MergeHeaderPreviews(
+            "X-Note: one\nX-Note: two",
+            "x-note: one\nx-note: two\nX-Extra: a\nX-Extra: b");
+
+        merged.Should().Be("X-Note: one\nX-Note: two\nX-Extra: a\nX-Extra: b");
+    }
+
+    [TestMethod]
     public void ToHeaderLines_HidesHttp2PseudoHeadersThatDuplicateUrlData()
     {
         var headers = new JsonObject
@@ -47,6 +67,6 @@ public sealed class WebViewNetworkHeaderPreviewSupportTests
             Referer: https://gsp.aliexpress.com/
             User-Agent: Mozilla/5.0
             accept-language: ko
-            """);
+            """.ReplaceLineEndings("\n"));
     }
 }

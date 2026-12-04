@@ -62,8 +62,8 @@
     <section class="control-grid">
         <div class="panel chat-panel">
             <div class="panel-header">
-                <h2>New conversation</h2>
-                <p>Active thread</p>
+                <h2>@ActiveTab.Title</h2>
+                <button type="button" class="ghost history-open" @onclick="OpenHistoryAsync">이전 대화</button>
             </div>
 
             <div class="tab-bar">
@@ -159,12 +159,52 @@
                     }
                     @if (ActiveTab.IsBusy)
                     {
-                        <button type="button" class="ghost" @onclick="CancelRun">Stop</button>
+                        <button type="button" class="ghost" @onclick="CancelRun" disabled="@ActiveTab.IsStopping">@StopButtonLabel</button>
                     }
                 </div>
             </div>
         </div>
     </section>
+
+    @if (_historyRequest is not null)
+    {
+        <div class="session-modal-backdrop" @onclick="CloseHistory">
+            <section class="session-modal panel" role="dialog" aria-modal="true" aria-labelledby="history-title" @onclick:stopPropagation="true">
+                <header class="history-header">
+                    <h2 id="history-title">이전 대화</h2>
+                    <button type="button" class="ghost" @onclick="CloseHistory">닫기</button>
+                </header>
+                <p class="hint">@WorkspacePath</p>
+                <ul class="history-list">
+                    @foreach (var thread in _historyThreads)
+                    {
+                        <li @key="thread.Id">
+                            <button type="button" class="ghost" disabled="@_historyBusy" @onclick="() => OpenHistoryThreadAsync(thread)">
+                                <span>@thread.Title</span>
+                                <time>@thread.UpdatedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm")</time>
+                            </button>
+                        </li>
+                    }
+                </ul>
+                @if (_historyBusy)
+                {
+                    <p role="status">대화를 불러오는 중…</p>
+                }
+                else if (!string.IsNullOrEmpty(_historyError))
+                {
+                    <p role="alert">@_historyError</p>
+                }
+                else if (_historyThreads.Count == 0)
+                {
+                    <p>이 작업 폴더에 저장된 대화가 없습니다.</p>
+                }
+                @if (_historyCursor is not null || _historyListFailed)
+                {
+                    <button type="button" class="ghost" disabled="@_historyBusy" @onclick="LoadHistoryPageAsync">@(_historyListFailed ? "다시 시도" : "더 보기")</button>
+                }
+            </section>
+        </div>
+    }
 
     @if (IsSessionModalOpen)
     {
@@ -375,7 +415,7 @@
                 <div class="button-row">
                     <button type="button" class="ghost" @onclick="OpenCodexCli">Show CLI</button>
                     <button type="button" class="ghost" @onclick="StartFreshConversation" disabled="@ActiveTab.IsBusy">New Thread</button>
-                    <button type="button" class="ghost" @onclick="CancelRun" disabled="@(!ActiveTab.IsBusy)">Cancel</button>
+                    <button type="button" class="ghost" @onclick="CancelRun" disabled="@(!ActiveTab.IsBusy || ActiveTab.IsStopping)">@StopButtonLabel</button>
                     <button type="button" class="ghost" @onclick="CloseSessionModal">Close</button>
                 </div>
 
@@ -401,8 +441,9 @@
                 </div>
 
                 <div class="button-row">
-                    <button type="button" class="primary" @onclick='() => SelectApprovalOptionAsync("accept")' disabled="@ActiveTab.IsResolvingApproval">Approve</button>
-                    <button type="button" class="ghost" @onclick="RejectApprovalAsync" disabled="@ActiveTab.IsResolvingApproval">Reject</button>
+                    <button type="button" class="primary" @onclick='() => SelectApprovalOptionAsync("accept")' disabled="@(ActiveTab.IsResolvingApproval || ActiveTab.IsStopping)">Approve</button>
+                    <button type="button" class="ghost" @onclick="RejectApprovalAsync" disabled="@(ActiveTab.IsResolvingApproval || ActiveTab.IsStopping)">Reject</button>
+                    <button type="button" class="ghost" @onclick="CancelRun" disabled="@ActiveTab.IsStopping">@StopButtonLabel</button>
                 </div>
             </section>
         </div>
@@ -464,7 +505,8 @@
                 ? "Ready for a new conversation"
                 : "Attached to an existing thread";
 
-    private string BusyIndicatorText => $"{ActiveTab.ActivityText}{new string('.', _loadingDotCount)}";
+    private string StopButtonLabel => ActiveTab.IsStopping ? "중지 중…" : "Stop";
+    private string BusyIndicatorText => ActiveTab.IsStopping ? StopButtonLabel : $"{ActiveTab.ActivityText}{new string('.', _loadingDotCount)}";
 
     private string ActivityTimingLabel
     {
@@ -484,6 +526,7 @@
 
     protected override async Task OnInitializedAsync()
     {
+        if (_tabs.Count == 0) AddNewTab();
         ChatState.AttachDispatcher(this, action => { _ = InvokeAsync(action); });
         WorkspaceNavigation.SettingsRequested += OnSettingsRequested;
         if (WorkspaceNavigation.TakePendingSettingsTab() is { } requestedTab)
@@ -499,7 +542,6 @@
         CodexPromptMacroService.PromptRequested += OnExternalPromptRequested;
         CodexPromptMacroService.Load();
         CodexPromptMacros = CodexPromptMacroService.Macros.ToList();
-        if (_tabs.Count == 0) AddNewTab();
         ChatState.Changed += OnChatStateChanged;
         if (_tabs.Any(t => t.IsBusy)) StartLoadingIndicator();
 
@@ -590,19 +632,20 @@
         tab.ActivityText = "App-server 연결 중";
         tab.ActiveItemId = null;
         StartLoadingIndicator();
-        tab.RunCts = new CancellationTokenSource();
+        var run = new CancellationTokenSource();
+        tab.RunCts = run;
         tab.PendingAssistantIndex = null;
         tab.TurnId = null;
 
         if (isRoslyn)
         {
-            await GenerateRoslynDraftAsync(tab, featureRequest, tab.RunCts.Token);
+            await GenerateRoslynDraftAsync(tab, featureRequest, run.Token);
             return;
         }
 
         try
         {
-            await ChatState.TurnStartLock.WaitAsync(tab.RunCts.Token);
+            await ChatState.TurnStartLock.WaitAsync(run.Token);
             try
             {
                 ChatState.StartingTab = tab;
@@ -614,7 +657,7 @@
                     string.IsNullOrWhiteSpace(Model) ? null : Model.Trim(),
                     tab.ThreadId,
                     AllowWorkspaceWrite),
-                tab.RunCts.Token);
+                run.Token);
             }
             finally
             {
@@ -624,7 +667,7 @@
         }
         catch (OperationCanceledException)
         {
-            if (tab.IsBusy)
+            if (tab.RunCts == run && tab.IsBusy)
             {
                 tab.Messages.Add(ChatMessage.System("Turn cancelled before it started."));
                 FinishTurn(tab);
@@ -633,7 +676,7 @@
         catch (Exception exception)
         {
             // The service may already have published a failure for this same request.
-            if (tab.IsBusy)
+            if (tab.RunCts == run && tab.IsBusy)
             {
                 tab.Messages.Add(ChatMessage.Error(exception.Message));
                 FinishTurn(tab);
@@ -1113,7 +1156,7 @@
     private async Task SelectApprovalOptionAsync(string selectedValue)
     {
         var tab = ActiveTab;
-        if (tab.PendingApprovalRequest is not { } approval || tab.IsResolvingApproval) return;
+        if (tab.PendingApprovalRequest is not { } approval || tab.IsResolvingApproval || tab.IsStopping) return;
         tab.IsResolvingApproval = true;
         try
         {
@@ -1389,23 +1432,30 @@
 
     private async Task InterruptTabAsync(ChatTab tab)
     {
-        if (!tab.IsBusy) return;
+        if (!tab.IsBusy || tab.IsStopping) return;
+        tab.IsStopping = true;
+        var run = tab.RunCts;
         try
         {
-            if (!tab.IsGeneratingRoslyn && tab.ThreadId is { } threadId)
+            var threadId = tab.IsGeneratingRoslyn ? null : tab.ThreadId;
+            run?.Cancel();
+            if (threadId is not null)
                 await CodexChat.InterruptAsync(threadId);
-            else
-                tab.RunCts?.Cancel();
         }
         catch (Exception exception)
         {
-            tab.Messages.Add(ChatMessage.Error(exception.Message));
+            if (tab.RunCts == run && tab.IsStopping)
+            {
+                tab.IsStopping = false;
+                tab.Messages.Add(ChatMessage.Error(exception.Message));
+            }
         }
     }
 
     public void Dispose()
     {
         _disposed = true;
+        CloseHistory();
         ChatState.DetachDispatcher(this);
         ChatState.Changed -= OnChatStateChanged;
         WorkspaceNavigation.SettingsRequested -= OnSettingsRequested;
@@ -1482,6 +1532,7 @@
             await InterruptTabAsync(tab);
         }
 
+        if (tab.IsBusy && !tab.IsStopping) return;
         tab.RunCts?.Dispose();
         var index = _tabs.IndexOf(tab);
         _tabs.Remove(tab);

@@ -17,6 +17,53 @@ namespace CodexDesk.Tests.Codex.AppServer;
 public sealed class CodexAppServerChatServiceTests
 {
     [TestMethod]
+    public async Task HistoryListsWorkspaceReadsMessagesAndContinuesOriginalThread()
+    {
+        var client = new FakeClient();
+        using var service = new CodexAppServerChatService(client);
+        var settings = Request() with { Prompt = string.Empty };
+
+        var page = await service.ListHistoryAsync(settings, "previous-page");
+        page.Threads.Select(thread => thread.Title).Should().Equal("Named thread", "Preview");
+        page.NextCursor.Should().Be("next-page");
+        var messages = await service.ReadHistoryAsync(settings, page.Threads[0].Id);
+        messages.Select(message => (message.Role, message.Content)).Should().Equal(
+            ("user", "First" + Environment.NewLine + "Second"), ("assistant", "Reply"));
+        messages[0].Timestamp.Should().Be(DateTimeOffset.FromUnixTimeSeconds(123));
+        await service.StartTurnAsync(Request(page.Threads[0].Id));
+        client.Calls.Should().Equal("process/start", @"thread/list:D:\workspace:previous-page",
+            "thread/read:existing", "thread/resume:existing", "turn/start:existing:Hello");
+    }
+
+    [TestMethod]
+    public async Task OpeningHistoryPreservesDraftAndReusesPreviouslyOpenedTab()
+    {
+        var client = new FakeClient();
+        using var service = new CodexAppServerChatService(client);
+        using var services = ChatServices(service);
+        await using var renderer = new ChatRenderer(services);
+        var home = await renderer.MountAsync();
+        var state = services.GetRequiredService<CodexChatSessionState>();
+        var draft = state.Tabs.Single();
+        draft.DraftMessage = "unsent";
+        var thread = new CodexHistoryThread("existing", "Named thread", DateTimeOffset.UnixEpoch);
+
+        await renderer.Dispatcher.InvokeAsync(() => InvokeHomeAsync(home, "OpenHistoryAsync"));
+        await renderer.Dispatcher.InvokeAsync(() => InvokeHomeAsync(home, "OpenHistoryThreadAsync", thread));
+        var restored = state.Tabs.Single(tab => tab.Id == state.ActiveTabId);
+        restored.ThreadId.Should().Be("existing");
+        restored.Messages.Last().Content.Should().Be("Reply");
+        draft.DraftMessage.Should().Be("unsent");
+
+        state.ActiveTabId = draft.Id;
+        await renderer.Dispatcher.InvokeAsync(() => InvokeHomeAsync(home, "OpenHistoryAsync"));
+        await renderer.Dispatcher.InvokeAsync(() => InvokeHomeAsync(home, "OpenHistoryThreadAsync", thread));
+        state.Tabs.Should().HaveCount(2);
+        state.ActiveTabId.Should().Be(restored.Id);
+        client.Calls.Count(call => call == "thread/read:existing").Should().Be(1);
+    }
+
+    [TestMethod]
     public async Task EditedRoslynDraftStaysUntilUserLoadsIncomingDraft()
     {
         using var service = new CodexAppServerChatService(new FakeClient());
@@ -150,7 +197,7 @@ public sealed class CodexAppServerChatServiceTests
         var messages = (IList<ChatMessage>)GetProperty(tab, "Messages");
         messages.Where(m => m.Role == "assistant").Should().ContainSingle().Which.Content.Should().Be("Hello world");
         await renderer.Dispatcher.InvokeAsync(() => InvokeHomeAsync(home, "CancelRun"));
-        client.Calls.Last().Should().Be("turn/interrupt:thread-new");
+        client.Calls.Last().Should().Be("turn/interrupt:thread-new:turn-new");
         GetProperty(tab, "IsBusy").Should().Be(true, "Stop waits for server confirmation");
         client.Notify("turn/completed", new { threadId = "thread-new", turn = new { id = "turn-new", status = "interrupted" } });
         await renderer.Dispatcher.InvokeAsync(() => { });
@@ -401,7 +448,7 @@ public sealed class CodexAppServerChatServiceTests
             {
                 browserToken = token;
                 started.TrySetResult();
-                await release.Task.WaitAsync(token);
+                await release.Task; // Native operations can continue after cancellation.
                 return new BrowserToolResult(true, "read");
             }
         };
@@ -476,6 +523,26 @@ public sealed class CodexAppServerChatServiceTests
     }
 
     [TestMethod]
+    public async Task Stop_during_turn_start_should_interrupt_once_as_soon_as_the_turn_id_arrives()
+    {
+        var pending = new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var client = new FakeClient { PendingTurnStart = pending };
+        using var service = new CodexAppServerChatService(client);
+        using var startup = new CancellationTokenSource();
+        var start = service.StartTurnAsync(Request(), startup.Token);
+        startup.Cancel();
+
+        var stop = service.InterruptAsync("thread-new");
+        stop.IsCompleted.Should().BeFalse();
+        client.Notify("turn/started", new { threadId = "thread-new", turn = new { id = "pending-turn" } });
+        await stop.WaitAsync(TimeSpan.FromSeconds(5));
+        pending.SetResult(JsonSerializer.SerializeToElement(new { turn = new { id = "pending-turn" } }));
+        await start;
+
+        client.Calls.Count(call => call == "turn/interrupt:thread-new:pending-turn").Should().Be(1);
+    }
+
+    [TestMethod]
     public async Task Interrupt_should_target_the_existing_thread_without_starting_another_process()
     {
         var client = new FakeClient();
@@ -484,7 +551,7 @@ public sealed class CodexAppServerChatServiceTests
 
         await service.InterruptAsync("thread-new");
 
-        client.Calls.Should().Equal("process/start", "thread/start:gpt-test", "turn/start:thread-new:Hello", "turn/interrupt:thread-new");
+        client.Calls.Should().Equal("process/start", "thread/start:gpt-test", "turn/start:thread-new:Hello", "turn/interrupt:thread-new:turn-new");
     }
 
     [TestMethod]
@@ -662,8 +729,29 @@ public sealed class CodexAppServerChatServiceTests
         public List<(long Id, JsonElement Result)> Responses { get; } = [];
         public IReadOnlyList<CodexDynamicToolSpec>? DynamicTools { get; private set; }
         private readonly TaskCompletionSource<(long Id, JsonElement Result)> _responseReceived = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource<JsonElement>? PendingTurnStart { get; set; }
         public Exception? TurnFailure { get; set; }
         public Exception? ResponseFailure { get; set; }
+
+        public Task<JsonElement> ListThreadsAsync(string workspace, string? cursor, CancellationToken cancellationToken = default)
+        {
+            Calls.Add($"thread/list:{workspace}:{cursor}");
+            return Task.FromResult(JsonSerializer.Deserialize<JsonElement>("""
+                {"data":[{"id":"existing","name":"Named thread","preview":"First","updatedAt":444},
+                         {"id":"second","preview":"Preview","updatedAt":333}],"nextCursor":"next-page"}
+                """));
+        }
+
+        public Task<JsonElement> ReadThreadAsync(string threadId, CancellationToken cancellationToken = default)
+        {
+            Calls.Add($"thread/read:{threadId}");
+            return Task.FromResult(JsonSerializer.Deserialize<JsonElement>("""
+                {"thread":{"id":"existing","createdAt":123,"turns":[{"items":[
+                    {"type":"userMessage","content":[{"type":"text","text":"First"},{"type":"text","text":"Second"}]},
+                    {"type":"commandExecution","command":"example"},
+                    {"type":"agentMessage","text":"Reply"}]}]}}
+                """));
+        }
 
         public Task StartAsync(CodexAppServerOptions options, CancellationToken cancellationToken = default)
         {
@@ -673,7 +761,7 @@ public sealed class CodexAppServerChatServiceTests
             return Task.CompletedTask;
         }
 
-        public Task<JsonElement> StartThreadAsync(string? model = null, CancellationToken cancellationToken = default, IReadOnlyList<CodexDynamicToolSpec>? dynamicTools = null)
+        public Task<JsonElement> StartThreadAsync(string? model = null, CancellationToken cancellationToken = default, IReadOnlyList<CodexDynamicToolSpec>? dynamicTools = null, string? workspace = null)
         {
             Calls.Add($"thread/start:{model}");
             DynamicTools = dynamicTools;
@@ -689,14 +777,15 @@ public sealed class CodexAppServerChatServiceTests
         public Task<JsonElement> StartTurnAsync(string threadId, string message, CancellationToken cancellationToken = default)
         {
             Calls.Add($"turn/start:{threadId}:{message}");
+            if (PendingTurnStart is not null) return PendingTurnStart.Task.WaitAsync(cancellationToken);
             return TurnFailure is null
                 ? Task.FromResult(JsonSerializer.SerializeToElement(new { turn = new { id = "turn-new", status = "inProgress" } }))
                 : Task.FromException<JsonElement>(TurnFailure);
         }
 
-        public Task InterruptTurnAsync(string threadId, CancellationToken cancellationToken = default)
+        public Task InterruptTurnAsync(string threadId, string turnId, CancellationToken cancellationToken = default)
         {
-            Calls.Add($"turn/interrupt:{threadId}");
+            Calls.Add($"turn/interrupt:{threadId}:{turnId}");
             return Task.CompletedTask;
         }
 

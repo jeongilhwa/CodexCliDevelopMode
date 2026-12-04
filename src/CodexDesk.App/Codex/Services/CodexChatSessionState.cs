@@ -39,6 +39,7 @@ public sealed class CodexChatSessionState : IDisposable
     public void FinishTurn(ChatTab tab)
     {
         tab.IsBusy = false;
+        tab.IsStopping = false;
         tab.BusyStartedAt = null;
         tab.PendingAssistantIndex = null;
         tab.ActiveItemId = null;
@@ -131,6 +132,13 @@ public sealed class CodexChatSessionState : IDisposable
                     if (resolved is not null) tab.PendingApprovals.Remove(resolved);
                     tab.ActivityText = "승인 결과 처리 중";
                     break;
+                case CodexAppServerChatEventKind.StopFailed:
+                    if (tab.IsStopping)
+                    {
+                        tab.IsStopping = false;
+                        tab.Messages.Add(ChatMessage.Error(notification.Text ?? "작업을 중지하지 못했습니다. 다시 시도해 주세요."));
+                    }
+                    break;
                 case CodexAppServerChatEventKind.TurnFailed:
                     tab.Messages.Add(ChatMessage.Error(notification.Text ?? "Codex could not complete this turn."));
                     FinishTurn(tab);
@@ -177,6 +185,7 @@ public sealed class ChatTab
     public bool IsGeneratingRoslyn { get; set; }
     public string PendingPromptNotice { get; set; } = string.Empty;
     public bool IsBusy { get; set; }
+    public bool IsStopping { get; set; }
     public DateTimeOffset? BusyStartedAt { get; set; }
     public DateTimeOffset? LastSignalAt { get; set; }
     public string ActivityText { get; set; } = string.Empty;

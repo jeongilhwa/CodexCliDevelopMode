@@ -6,7 +6,7 @@ using CodexDesk.Models;
 namespace CodexDesk.Services;
 
 /// <summary>Orchestrates persistent app-server threads, streaming turns, and approvals for the UI.</summary>
-public sealed class CodexAppServerChatService : IDisposable
+public sealed partial class CodexAppServerChatService : IDisposable
 {
     private const string ConfigurationOption = "-c";
     private const string WorkspaceWriteSandboxMode = "sandbox_mode=\"workspace-write\"";
@@ -25,7 +25,7 @@ public sealed class CodexAppServerChatService : IDisposable
     private readonly IReadOnlyList<CodexDynamicToolSpec> _toolSpecifications;
     private readonly SemaphoreSlim _turnStartLock = new(1, 1);
     private readonly HashSet<string> _loadedThreads = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, CancellationTokenSource> _browserTurnCancellations = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, ActiveTurn> _activeTurns = new(StringComparer.Ordinal);
     private readonly Dictionary<string, CodexAppServerApproval> _approvals = new(StringComparer.Ordinal);
     private readonly HashSet<string> _resolvingApprovals = new(StringComparer.Ordinal);
     private bool _disposed;
@@ -81,15 +81,31 @@ public sealed class CodexAppServerChatService : IDisposable
             await EnsureServerStartedAsync(request, cancellationToken).ConfigureAwait(false);
             threadId = await ResolveThreadIdAsync(request, threadId, cancellationToken).ConfigureAwait(false);
 
+            var active = RegisterTurn(threadId);
             Publish(new(CodexAppServerChatEventKind.ThreadReady, threadId));
-            RegisterBrowserTurn(threadId);
-            await StartTurnAsync(threadId, request.Prompt, cancellationToken).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+            // Once sent, retain the reply so Stop can interrupt the exact server turn.
+            var result = await _client.StartTurnAsync(threadId, request.Prompt).ConfigureAwait(false);
+            var turnId = ReadString(ReadObject(result, "turn"), "id")
+                ?? throw new InvalidOperationException("Codex app-server did not return a turn identifier.");
+            active.Id.TrySetResult(turnId);
+            Publish(new(CodexAppServerChatEventKind.TurnStarted, threadId, turnId));
+            if (cancellationToken.IsCancellationRequested)
+            {
+                try
+                {
+                    await active.InterruptAsync(_client, threadId, onlyIfUnrequested: true).ConfigureAwait(false);
+                }
+                catch (Exception exception)
+                {
+                    Publish(new(CodexAppServerChatEventKind.StopFailed, threadId, turnId, exception.Message));
+                }
+            }
             return threadId;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             if (threadId is not null) CancelBrowserTurn(threadId);
-            // Cancellation stops waiting for a request; the server may still be running the turn.
             throw;
         }
         catch (Exception exception)
@@ -111,8 +127,10 @@ public sealed class CodexAppServerChatService : IDisposable
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         ArgumentException.ThrowIfNullOrWhiteSpace(threadId);
-        CancelBrowserTurn(threadId);
-        return _client.InterruptTurnAsync(threadId, cancellationToken);
+        var active = FindTurn(threadId);
+        if (active is null) return Task.CompletedTask;
+
+        return active.InterruptAsync(_client, threadId).WaitAsync(cancellationToken);
     }
 
     /// <summary>Resolves a pending approval through its original JSON-RPC request identifier.</summary>
@@ -194,6 +212,7 @@ public sealed class CodexAppServerChatService : IDisposable
         var turnId = ReadString(turn, "id") ?? ReadString(parameters, "turnId");
         if (notification.Method == TurnStartedMethod)
         {
+            if (turnId is not null) FindTurn(threadId)?.Id.TrySetResult(turnId);
             Publish(new(CodexAppServerChatEventKind.TurnStarted, threadId, turnId));
             return;
         }
@@ -230,7 +249,9 @@ public sealed class CodexAppServerChatService : IDisposable
     {
         var tool = ReadString(request.Parameters, "tool");
         var threadId = ReadString(request.Parameters, "threadId");
-        var turnCancellation = GetBrowserTurnCancellation(threadId);
+        var active = FindTurn(threadId);
+        var requestTurnId = ReadString(request.Parameters, "turnId");
+        var turnCancellation = active?.Matches(requestTurnId) == true ? active.ToolToken : (CancellationToken?)null;
         BrowserToolResult result;
         if (tool is null || !_appTools.TryGetValue(tool, out var appTool))
         {
@@ -244,7 +265,9 @@ public sealed class CodexAppServerChatService : IDisposable
         {
             try
             {
-                result = await appTool.Execute(ReadObject(request.Parameters, "arguments"), turnCancellation.Value).ConfigureAwait(false);
+                var token = turnCancellation.Value;
+                result = await appTool.Execute(ReadObject(request.Parameters, "arguments"), token)
+                    .WaitAsync(token).ConfigureAwait(false);
             }
             catch (Exception exception)
             {
@@ -283,54 +306,92 @@ public sealed class CodexAppServerChatService : IDisposable
         }
     }
 
-    private void RegisterBrowserTurn(string threadId)
+    private sealed class ActiveTurn
     {
-        CancellationTokenSource? previous;
-        lock (_browserTurnCancellations)
+        private readonly CancellationTokenSource _tools = new();
+        private readonly object _sync = new();
+        private Task? _interrupt;
+        private bool _finished;
+
+        public ActiveTurn() => ToolToken = _tools.Token;
+
+        public TaskCompletionSource<string?> Id { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public CancellationToken ToolToken { get; }
+
+        public bool Matches(string? turnId) =>
+            turnId is null || !Id.Task.IsCompletedSuccessfully || Id.Task.Result == turnId;
+
+        public Task InterruptAsync(ICodexAppServerClient client, string threadId, bool onlyIfUnrequested = false)
         {
-            _browserTurnCancellations.Remove(threadId, out previous);
-            _browserTurnCancellations.Add(threadId, new CancellationTokenSource());
+            lock (_sync)
+            {
+                if (_finished || (onlyIfUnrequested && _interrupt is not null)) return Task.CompletedTask;
+                _tools.Cancel();
+                if (_interrupt is null || _interrupt.IsFaulted || _interrupt.IsCanceled)
+                    _interrupt = InterruptWhenReadyAsync(client, threadId);
+                return _interrupt;
+            }
         }
 
-        previous?.Cancel();
-        previous?.Dispose();
+        private async Task InterruptWhenReadyAsync(ICodexAppServerClient client, string threadId)
+        {
+            if (await Id.Task.ConfigureAwait(false) is { } turnId)
+                await client.InterruptTurnAsync(threadId, turnId).ConfigureAwait(false);
+        }
+
+        public void Finish()
+        {
+            lock (_sync)
+            {
+                if (_finished) return;
+                _finished = true;
+                Id.TrySetResult(null);
+                _tools.Cancel();
+                _tools.Dispose();
+            }
+        }
     }
 
-    private CancellationToken? GetBrowserTurnCancellation(string? threadId)
+    private ActiveTurn RegisterTurn(string threadId)
     {
-        if (threadId is null) return null;
-        lock (_browserTurnCancellations)
+        var active = new ActiveTurn();
+        ActiveTurn? previous;
+        lock (_activeTurns)
         {
-            return _browserTurnCancellations.TryGetValue(threadId, out var source) ? source.Token : null;
+            _activeTurns.Remove(threadId, out previous);
+            _activeTurns.Add(threadId, active);
         }
+        previous?.Finish();
+        return active;
     }
 
-    private void CancelBrowserTurn(string threadId)
+    private ActiveTurn? FindTurn(string? threadId)
     {
-        CancellationTokenSource? source;
-        lock (_browserTurnCancellations)
-        {
-            _browserTurnCancellations.Remove(threadId, out source);
-        }
+        lock (_activeTurns)
+            return threadId is null ? null : _activeTurns.GetValueOrDefault(threadId);
+    }
 
-        source?.Cancel();
-        source?.Dispose();
+    private void CancelBrowserTurn(string threadId, string? turnId = null)
+    {
+        ActiveTurn? active;
+        lock (_activeTurns)
+        {
+            if (!_activeTurns.TryGetValue(threadId, out active) || !active.Matches(turnId)) return;
+            _activeTurns.Remove(threadId);
+        }
+        active.Finish();
     }
 
     private void CancelAllBrowserTurns()
     {
-        CancellationTokenSource[] sources;
-        lock (_browserTurnCancellations)
+        ActiveTurn[] turns;
+        lock (_activeTurns)
         {
-            sources = _browserTurnCancellations.Values.ToArray();
-            _browserTurnCancellations.Clear();
+            turns = _activeTurns.Values.ToArray();
+            _activeTurns.Clear();
         }
 
-        foreach (var source in sources)
-        {
-            source.Cancel();
-            source.Dispose();
-        }
+        foreach (var active in turns) active.Finish();
     }
 
     private async Task EnsureServerStartedAsync(CodexChatRequest request, CancellationToken cancellationToken)
@@ -357,7 +418,7 @@ public sealed class CodexAppServerChatService : IDisposable
         if (string.IsNullOrWhiteSpace(threadId))
         {
             var result = await _client.StartThreadAsync(request.Model, cancellationToken,
-                _toolSpecifications.Count == 0 ? null : _toolSpecifications).ConfigureAwait(false);
+                _toolSpecifications.Count == 0 ? null : _toolSpecifications, request.WorkspacePath).ConfigureAwait(false);
             threadId = ReadString(ReadObject(result, "thread"), "id")
                 ?? throw new InvalidOperationException("Codex app-server did not return a thread identifier.");
             _loadedThreads.Add(threadId);
@@ -371,12 +432,6 @@ public sealed class CodexAppServerChatService : IDisposable
         }
 
         return threadId;
-    }
-
-    private async Task StartTurnAsync(string threadId, string prompt, CancellationToken cancellationToken)
-    {
-        var turn = await _client.StartTurnAsync(threadId, prompt, cancellationToken).ConfigureAwait(false);
-        Publish(new(CodexAppServerChatEventKind.TurnStarted, threadId, ReadString(ReadObject(turn, "turn"), "id")));
     }
 
     private static string NormalizeApprovalDecision(string decision) => decision switch
@@ -476,7 +531,7 @@ public sealed class CodexAppServerChatService : IDisposable
         };
         if (kind is null) return;
 
-        CancelBrowserTurn(threadId);
+        CancelBrowserTurn(threadId, turnId);
         RemoveTurnApprovals(threadId, turnId);
         Publish(new(kind.Value, threadId, turnId, ReadString(ReadObject(turn, "error"), "message")));
     }

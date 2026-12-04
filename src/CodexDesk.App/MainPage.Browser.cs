@@ -371,6 +371,8 @@ public partial class MainPage : ContentPage
             ++_webViewNetworkSequence,
             summary,
             request,
+            reqHeaders,
+            requestBodyPreview ?? string.Empty,
             response,
             method,
             url,
@@ -901,7 +903,7 @@ public partial class MainPage : ContentPage
             {
                 if (_pendingRequestExtraHeaders.Remove(requestId, out var requestExtraHeaders))
                 {
-                    captured.RequestHeadersPreview = MergeHeaderPreviews(captured.RequestHeadersPreview, requestExtraHeaders);
+                    captured.RequestHeadersPreview = MergeHeaderPreviews(requestExtraHeaders, captured.RequestHeadersPreview);
                 }
 
                 _pendingNetworkRequests[requestId] = captured;
@@ -938,7 +940,7 @@ public partial class MainPage : ContentPage
             {
                 if (_pendingNetworkRequests.TryGetValue(requestId, out var captured))
                 {
-                    captured.RequestHeadersPreview = MergeHeaderPreviews(captured.RequestHeadersPreview, headersPreview);
+                    captured.RequestHeadersPreview = MergeHeaderPreviews(headersPreview, captured.RequestHeadersPreview);
                 }
                 else
                 {
@@ -1077,7 +1079,7 @@ public partial class MainPage : ContentPage
                 : (DateTimeOffset.Now - captured.StartedAt).TotalMilliseconds;
 
             captured.EncodedDataLength = encodedDataLength;
-            if (string.IsNullOrWhiteSpace(captured.RequestBodyPreview))
+            if (string.IsNullOrEmpty(captured.RequestBodyPreview))
             {
                 captured.RequestBodyPreview = await TryGetRequestPostDataPreviewAsync(captured.RequestId);
             }
