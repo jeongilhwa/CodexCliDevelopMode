@@ -1,4 +1,4 @@
-namespace CodexDesk.Services;
+﻿namespace CodexDesk.Services;
 
 /// <summary>
 /// Coordinates persisted browser settings and commands between the Blazor UI and the native WebView host.
@@ -71,6 +71,7 @@ public class BrowserStateService
         }
         catch (Exception ex)
         {
+            CodexDesk.Diagnostics.AppDiagnostics.LogFailure("CodexDesk.Browser.Services.BrowserStateService", "Handled feature failure", ex);
             SetStatus($"Failed to save User-Agent setting: {ex.Message}");
         }
     }
@@ -91,6 +92,7 @@ public class BrowserStateService
         }
         catch (Exception ex)
         {
+            CodexDesk.Diagnostics.AppDiagnostics.LogFailure("CodexDesk.Browser.Services.BrowserStateService", "Handled feature failure", ex);
             SetStatus($"Failed to save password setting: {ex.Message}");
         }
     }
@@ -115,6 +117,7 @@ public class BrowserStateService
         }
         catch (Exception ex)
         {
+            CodexDesk.Diagnostics.AppDiagnostics.LogFailure("CodexDesk.Browser.Services.BrowserStateService", "Handled feature failure", ex);
             SetStatus($"Failed to save domain cookie snapshot: {ex.Message}");
         }
     }
@@ -183,6 +186,12 @@ public class BrowserStateService
     public void SetStatus(string status, string? currentUrl = null)
     {
         _status = string.IsNullOrWhiteSpace(status) ? "WebView is idle." : status.Trim();
+        if (_status.Contains("failed", StringComparison.OrdinalIgnoreCase)
+            || _status.Contains("could not", StringComparison.OrdinalIgnoreCase))
+        {
+            CodexDesk.Diagnostics.AppDiagnostics.LogWarning("CodexDesk.Browser", _status);
+        }
+
         if (!string.IsNullOrWhiteSpace(currentUrl))
         {
             _currentUrl = NormalizeUrl(currentUrl);

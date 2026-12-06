@@ -53,6 +53,7 @@ public sealed class CodexInteractiveChatService
         }
         catch (Exception ex)
         {
+            CodexDesk.Diagnostics.AppDiagnostics.LogFailure("CodexDesk.Codex.Services.CodexInteractiveChatService", "Handled feature failure", ex);
             return ex.Message;
         }
     }
@@ -81,6 +82,7 @@ public sealed class CodexInteractiveChatService
         }
         catch (Exception ex)
         {
+            CodexDesk.Diagnostics.AppDiagnostics.LogFailure("CodexDesk.Codex.Services.CodexInteractiveChatService", "Handled feature failure", ex);
             return ex.Message;
         }
     }
@@ -129,6 +131,7 @@ public sealed class CodexInteractiveChatService
         }
         catch (Exception ex)
         {
+            CodexDesk.Diagnostics.AppDiagnostics.LogFailure("CodexDesk.Codex.Services.CodexInteractiveChatService", "Handled feature failure", ex);
             return ex.Message;
         }
     }
@@ -180,6 +183,7 @@ public sealed class CodexInteractiveChatService
         }
         catch (Exception ex)
         {
+            CodexDesk.Diagnostics.AppDiagnostics.LogFailure("CodexDesk.Codex.Services.CodexInteractiveChatService", "Handled feature failure", ex);
             return ex.Message;
         }
     }
@@ -247,6 +251,7 @@ public sealed class CodexInteractiveChatService
                 }
                 catch (Exception ex)
                 {
+                    CodexDesk.Diagnostics.AppDiagnostics.LogFailure("CodexDesk.Codex.Services.CodexInteractiveChatService", "Handled feature failure", ex);
                     lastError ??= ex.Message;
                 }
             }, cancellationToken);
@@ -297,6 +302,7 @@ public sealed class CodexInteractiveChatService
         }
         catch (Exception ex)
         {
+            CodexDesk.Diagnostics.AppDiagnostics.LogFailure("CodexDesk.Codex.Services.CodexInteractiveChatService", "Handled feature failure", ex);
             return new CodexChatResult(false, ex.Message, threadId, string.Empty, -1, pendingApproval);
         }
     }
@@ -399,8 +405,9 @@ public sealed class CodexInteractiveChatService
                 pendingApproval = approvalRequest;
             }
         }
-        catch (JsonException)
+        catch (JsonException loggedException)
         {
+            CodexDesk.Diagnostics.AppDiagnostics.LogFailure("CodexDesk.Codex.Services.CodexInteractiveChatService", "Handled feature failure", loggedException);
         }
     }
 

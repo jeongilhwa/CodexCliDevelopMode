@@ -1,4 +1,5 @@
-using CodexDesk.Accounts;
+﻿using CodexDesk.Accounts;
+using CodexDesk.Diagnostics;
 using InterceptKit.Core;
 using InterceptKit.Presentation;
 using InterceptKit.WebView;
@@ -18,6 +19,7 @@ public static class MauiProgram
 			{
 				fonts.AddFont("OpenSans-Regular.ttf", "OpenSansRegular");
 			});
+		builder.Logging.AddProvider(new AppFileLoggerProvider(AppDiagnostics.LogDirectory));
 
 		builder.Services.AddSingleton<CodexDesk.Services.CodexInteractiveChatService>();
 		builder.Services.AddSingleton<CodexDesk.AppServer.ICodexAppServerProcessStartInfoFactory, CodexDesk.AppServer.CodexAppServerProcessStartInfoFactory>();
@@ -59,6 +61,8 @@ public static class MauiProgram
 		builder.Logging.AddDebug();
 #endif
 
-		return builder.Build();
+		var app = builder.Build();
+		AppDiagnostics.Initialize(app.Services.GetRequiredService<ILoggerFactory>());
+		return app;
 	}
 }

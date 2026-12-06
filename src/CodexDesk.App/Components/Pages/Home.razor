@@ -1,4 +1,4 @@
-@page "/chat-home"
+﻿@page "/chat-home"
 
 @page "/chat"
 @implements IDisposable
@@ -675,6 +675,7 @@
         }
         catch (Exception exception)
         {
+            CodexDesk.Diagnostics.AppDiagnostics.LogFailure("CodexDesk.Components.Pages.Home", "Handled feature failure", exception);
             // The service may already have published a failure for this same request.
             if (tab.RunCts == run && tab.IsBusy)
             {
@@ -704,6 +705,7 @@
         }
         catch (Exception exception)
         {
+            CodexDesk.Diagnostics.AppDiagnostics.LogFailure("CodexDesk.Components.Pages.Home", "Handled feature failure", exception);
             tab.Messages.Add(ChatMessage.Error(exception.Message));
         }
         finally
@@ -1168,6 +1170,7 @@
         }
         catch (Exception exception)
         {
+            CodexDesk.Diagnostics.AppDiagnostics.LogFailure("CodexDesk.Components.Pages.Home", "Handled feature failure", exception);
             tab.Messages.Add(ChatMessage.Error(exception.Message));
         }
         finally
@@ -1444,6 +1447,7 @@
         }
         catch (Exception exception)
         {
+            CodexDesk.Diagnostics.AppDiagnostics.LogFailure("CodexDesk.Components.Pages.Home", "Handled feature failure", exception);
             if (tab.RunCts == run && tab.IsStopping)
             {
                 tab.IsStopping = false;

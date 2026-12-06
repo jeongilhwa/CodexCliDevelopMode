@@ -1,4 +1,4 @@
-using System.Collections.ObjectModel;
+﻿using System.Collections.ObjectModel;
 using System.Runtime.Loader;
 
 namespace CodexDesk.Services;
@@ -97,6 +97,7 @@ internal sealed class WorkspaceMenu
             }
             catch (Exception exception)
             {
+                CodexDesk.Diagnostics.AppDiagnostics.LogFailure("CodexDesk.Workspace.Services.WorkspaceMenu", "Handled feature failure", exception);
                 System.Diagnostics.Debug.WriteLine(exception);
             }
         }
@@ -160,6 +161,7 @@ internal sealed class WorkspaceMenu
         }
         catch (Exception exception)
         {
+            CodexDesk.Diagnostics.AppDiagnostics.LogFailure("CodexDesk.Workspace.Services.WorkspaceMenu", "Handled feature failure", exception);
             context.Unload();
             return new(false, exception.GetBaseException().Message);
         }

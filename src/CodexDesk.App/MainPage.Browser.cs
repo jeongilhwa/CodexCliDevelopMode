@@ -48,6 +48,8 @@ public partial class MainPage : ContentPage
                 webView2.CoreWebView2Initialized += OnCoreWebView2Initialized;
                 if (webView2.CoreWebView2 is not null)
                 {
+                    AttachWebViewDiagnosticHandlers(webView2.CoreWebView2);
+                    _ = EnsureWebViewDiagnosticScriptRegisteredAsync(webView2.CoreWebView2);
                     _ = ApplyBrowserUserAgentAsync(webView2.CoreWebView2, reload: false);
                     _ = ApplyBrowserPasswordAutosaveAsync(webView2.CoreWebView2);
                     _ = EnsureWebViewInterceptAttachedAsync(webView2.CoreWebView2);
@@ -63,6 +65,7 @@ public partial class MainPage : ContentPage
         }
         catch (Exception ex)
         {
+            CodexDesk.Diagnostics.AppDiagnostics.LogFailure("CodexDesk.MainPage.Browser", "Handled feature failure", ex);
             _browserState.SetStatus($"Cookie configuration failed: {ex.Message}");
         }
     }
@@ -74,6 +77,8 @@ public partial class MainPage : ContentPage
             return;
         }
 
+        AttachWebViewDiagnosticHandlers(sender.CoreWebView2);
+        _ = EnsureWebViewDiagnosticScriptRegisteredAsync(sender.CoreWebView2);
         _ = EnsureWebViewInterceptAttachedAsync(sender.CoreWebView2);
         _ = ApplyBrowserUserAgentAsync(sender.CoreWebView2, reload: false);
         _ = ApplyBrowserPasswordAutosaveAsync(sender.CoreWebView2);
@@ -85,6 +90,46 @@ public partial class MainPage : ContentPage
         _ = ApplyWebViewInspectorModeAsync(_webViewInspectorModeEnabled);
         _ = ApplyWebViewNetworkCaptureModeAsync(_webViewNetworkCaptureEnabled);
         _ = TryRestoreSavedDomainCookieSnapshotsAsync();
+    }
+
+    private void AttachWebViewDiagnosticHandlers(CoreWebView2 coreWebView2)
+    {
+        if (_webViewDiagnosticHandlersAttached)
+        {
+            return;
+        }
+
+        _webViewDiagnosticHandlersAttached = true;
+        coreWebView2.ProcessFailed += (_, args) =>
+            CodexDesk.Diagnostics.AppDiagnostics.LogFailure(
+                "CodexDesk.WebView2", "WebView2 renderer process failed",
+                new InvalidOperationException($"Kind={args.ProcessFailedKind}; Reason={args.Reason}; ExitCode={args.ExitCode}"));
+    }
+
+    private async Task EnsureWebViewDiagnosticScriptRegisteredAsync(CoreWebView2 coreWebView2)
+    {
+        if (_webViewDiagnosticScriptRegistered)
+        {
+            return;
+        }
+
+        _webViewDiagnosticScriptRegistered = true;
+        await coreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(
+            """
+            (() => {
+                if (window.__codexDiagnosticsHook || !window.chrome?.webview) return;
+                window.__codexDiagnosticsHook = true;
+                const report = (kind, message, source = '', line = 0) => {
+                    try {
+                        window.chrome.webview.postMessage('codex-js-error:' + JSON.stringify({
+                            kind, message: String(message ?? '').slice(0, 1000), source: String(source ?? '').slice(0, 500), line
+                        }));
+                    } catch {}
+                };
+                window.addEventListener('error', event => report('error', event.message, event.filename, event.lineno), true);
+                window.addEventListener('unhandledrejection', event => report('unhandledrejection', event.reason), true);
+            })();
+            """);
     }
 
     private void AttachWebViewNewWindowHandler(CoreWebView2 coreWebView2)
@@ -119,6 +164,7 @@ public partial class MainPage : ContentPage
         }
         catch (Exception ex)
         {
+            CodexDesk.Diagnostics.AppDiagnostics.LogFailure("CodexDesk.MainPage.Browser", "Handled feature failure", ex);
             _browserState.SetStatus($"Failed to handle new-window request: {ex.Message}", _browserState.CurrentUrl);
         }
     }
@@ -167,6 +213,14 @@ public partial class MainPage : ContentPage
         var message = e.TryGetWebMessageAsString();
         if (string.IsNullOrWhiteSpace(message))
         {
+            return;
+        }
+
+        if (message.StartsWith("codex-js-error:", StringComparison.Ordinal))
+        {
+            var detail = message["codex-js-error:".Length..];
+            CodexDesk.Diagnostics.AppDiagnostics.LogWarning(
+                "CodexDesk.WebView2.JavaScript", $"Page script error: {detail}");
             return;
         }
 
@@ -422,6 +476,7 @@ public partial class MainPage : ContentPage
         }
         catch (Exception ex)
         {
+            CodexDesk.Diagnostics.AppDiagnostics.LogFailure("CodexDesk.MainPage.Browser", "Handled feature failure", ex);
             _browserState.SetStatus($"Focus mode toggle failed: {ex.Message}", _browserState.CurrentUrl);
         }
     }
@@ -442,6 +497,7 @@ public partial class MainPage : ContentPage
         }
         catch (Exception ex)
         {
+            CodexDesk.Diagnostics.AppDiagnostics.LogFailure("CodexDesk.MainPage.Browser", "Handled feature failure", ex);
             _browserState.SetStatus($"Network capture toggle failed: {ex.Message}", _browserState.CurrentUrl);
         }
     }
@@ -1305,6 +1361,7 @@ public partial class MainPage : ContentPage
         }
         catch (Exception ex)
         {
+            CodexDesk.Diagnostics.AppDiagnostics.LogFailure("CodexDesk.MainPage.Browser", "Handled feature failure", ex);
             _browserState.SetStatus($"WebView2 initialization failed: {ex.Message}");
         }
 
@@ -1436,6 +1493,7 @@ public partial class MainPage : ContentPage
         }
         catch (Exception ex)
         {
+            CodexDesk.Diagnostics.AppDiagnostics.LogFailure("CodexDesk.MainPage.Browser", "Handled feature failure", ex);
             _browserState.SetStatus($"Could not apply password saving: {ex.Message}", _browserState.CurrentUrl);
         }
     }
@@ -1630,6 +1688,7 @@ public partial class MainPage : ContentPage
         }
         catch (Exception ex)
         {
+            CodexDesk.Diagnostics.AppDiagnostics.LogFailure("CodexDesk.MainPage.Browser", "Handled feature failure", ex);
             _browserState.SetStatus($"Intercept toggle failed: {ex.Message}", _browserState.CurrentUrl);
         }
     }
@@ -1655,6 +1714,7 @@ public partial class MainPage : ContentPage
         }
         catch (Exception ex)
         {
+            CodexDesk.Diagnostics.AppDiagnostics.LogFailure("CodexDesk.MainPage.Browser", "Handled feature failure", ex);
             _browserState.SetStatus($"Intercept forward failed: {ex.Message}", _browserState.CurrentUrl);
         }
     }
@@ -1669,6 +1729,7 @@ public partial class MainPage : ContentPage
         }
         catch (Exception ex)
         {
+            CodexDesk.Diagnostics.AppDiagnostics.LogFailure("CodexDesk.MainPage.Browser", "Handled feature failure", ex);
             _browserState.SetStatus($"Intercept forward-all failed: {ex.Message}", _browserState.CurrentUrl);
         }
     }
@@ -1682,6 +1743,7 @@ public partial class MainPage : ContentPage
         }
         catch (Exception ex)
         {
+            CodexDesk.Diagnostics.AppDiagnostics.LogFailure("CodexDesk.MainPage.Browser", "Handled feature failure", ex);
             _browserState.SetStatus($"Intercept drop failed: {ex.Message}", _browserState.CurrentUrl);
         }
     }
@@ -1702,6 +1764,7 @@ public partial class MainPage : ContentPage
         }
         catch (Exception ex)
         {
+            CodexDesk.Diagnostics.AppDiagnostics.LogFailure("CodexDesk.MainPage.Browser", "Handled feature failure", ex);
             _browserState.SetStatus($"요청 요약 복사 실패: {ex.Message}", _browserState.CurrentUrl);
         }
     }
@@ -1756,6 +1819,7 @@ public partial class MainPage : ContentPage
         }
         catch (Exception ex)
         {
+            CodexDesk.Diagnostics.AppDiagnostics.LogFailure("CodexDesk.MainPage.Browser", "Handled feature failure", ex);
             _browserState.SetStatus($"WebView intercept attach failed: {ex.Message}", _browserState.CurrentUrl);
         }
     }
@@ -1928,6 +1992,7 @@ public partial class MainPage : ContentPage
         }
         catch (Exception ex)
         {
+            CodexDesk.Diagnostics.AppDiagnostics.LogFailure("CodexDesk.MainPage.Browser", "Handled feature failure", ex);
             _browserState.SetStatus($"WebView 페이지 스냅샷 저장 실패: {ex.Message}", _browserState.CurrentUrl);
         }
         finally
@@ -2086,6 +2151,7 @@ public partial class MainPage : ContentPage
             }
             catch (Exception ex)
             {
+                CodexDesk.Diagnostics.AppDiagnostics.LogFailure("CodexDesk.MainPage.Browser", "Handled feature failure", ex);
                 _browserState.SetStatus($"WinUI dialog failed. Trying native MessageBox: {ex.Message}", _browserState.CurrentUrl);
             }
         }
@@ -2324,6 +2390,7 @@ public partial class MainPage : ContentPage
         }
         catch (Exception ex)
         {
+            CodexDesk.Diagnostics.AppDiagnostics.LogFailure("CodexDesk.MainPage.Browser", "Handled feature failure", ex);
             SetBrowserRequestStatus($"요청 실행 실패: {ex.Message}", isError: true);
         }
     }
@@ -2464,6 +2531,7 @@ public partial class MainPage : ContentPage
         }
         catch (Exception ex)
         {
+            CodexDesk.Diagnostics.AppDiagnostics.LogFailure("CodexDesk.MainPage.Browser", "Handled feature failure", ex);
             SetCookieImportStatus($"쿠키 적용 실패: {ex.Message}", isError: true);
         }
 #else
@@ -2517,6 +2585,7 @@ public partial class MainPage : ContentPage
         }
         catch (Exception ex)
         {
+            CodexDesk.Diagnostics.AppDiagnostics.LogFailure("CodexDesk.MainPage.Browser", "Handled feature failure", ex);
             SetCookieImportStatus($"쿠키 가져오기 실패: {ex.Message}", isError: true);
         }
 #else
@@ -2574,6 +2643,7 @@ public partial class MainPage : ContentPage
         }
         catch (Exception ex)
         {
+            CodexDesk.Diagnostics.AppDiagnostics.LogFailure("CodexDesk.MainPage.Browser", "Handled feature failure", ex);
             SetCookieImportStatus($"쿠키 저장 실패: {ex.Message}", isError: true);
         }
 #else
@@ -2597,6 +2667,7 @@ public partial class MainPage : ContentPage
         }
         catch (Exception ex)
         {
+            CodexDesk.Diagnostics.AppDiagnostics.LogFailure("CodexDesk.MainPage.Browser", "Handled feature failure", ex);
             SetCookieImportStatus($"클립보드 복사 실패: {ex.Message}", isError: true);
         }
     }
@@ -2933,8 +3004,9 @@ public partial class MainPage : ContentPage
             {
                 result = await completion.Task.WaitAsync(TimeSpan.FromSeconds(20), cancellationToken);
             }
-            catch (TimeoutException)
+            catch (TimeoutException loggedException)
             {
+                CodexDesk.Diagnostics.AppDiagnostics.LogFailure("CodexDesk.MainPage.Browser", "Handled feature failure", loggedException);
                 return new BrowserToolResult(false, $"Navigation to {url} started, but the page did not finish loading within 20 seconds.");
             }
 
@@ -3188,8 +3260,9 @@ public partial class MainPage : ContentPage
                     ? new BrowserToolResult(true, $"Clicked and opened {navigation.Url}.")
                     : new BrowserToolResult(false, $"Clicked, but page load failed: {navigation.Result}.");
             }
-            catch (TimeoutException)
+            catch (TimeoutException loggedException)
             {
+                CodexDesk.Diagnostics.AppDiagnostics.LogFailure("CodexDesk.MainPage.Browser", "Handled feature failure", loggedException);
                 return new BrowserToolResult(false, "Clicked, but the new page did not finish loading within 20 seconds.");
             }
         }
@@ -3253,6 +3326,7 @@ public partial class MainPage : ContentPage
 
         if (e.Result != WebNavigationResult.Success)
         {
+            CodexDesk.Diagnostics.AppDiagnostics.LogWarning("CodexDesk.WebView2", $"Page navigation failed with result '{e.Result}'.");
             _browserState.SetStatus($"Page load failed: {e.Result}", currentUrl);
             UpdateBrowserChrome();
             return;

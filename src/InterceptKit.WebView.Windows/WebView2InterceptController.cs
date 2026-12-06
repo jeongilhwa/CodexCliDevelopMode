@@ -2,12 +2,14 @@ namespace InterceptKit.WebView.Windows;
 
 using InterceptKit.Core;
 using InterceptKit.WebView;
+using Microsoft.Extensions.Logging;
 public sealed class WebView2InterceptController : IWebViewInterceptController, IInterceptDecisionSink
 {
     private static readonly TimeSpan MinimumPassThroughDuration = TimeSpan.FromMilliseconds(250);
     private readonly IInterceptSessionStore _sessionStore;
     private readonly IWebViewInterceptPlatformAdapter _adapter;
     private readonly WebViewInterceptRuntimeState? _runtimeState;
+    private readonly ILogger<WebView2InterceptController>? _logger;
     private readonly Dictionary<Guid, PausedWebViewRequestContext> _pausedRequests = [];
     private object? _attachedCoreWebView2;
     private DateTimeOffset? _temporaryPassThroughUntilUtc;
@@ -16,11 +18,13 @@ public sealed class WebView2InterceptController : IWebViewInterceptController, I
         IInterceptSessionStore sessionStore,
         IWebViewInterceptPlatformAdapter adapter,
         WebViewInterceptRuntimeState? runtimeState = null,
-        WebViewInterceptOptions? options = null)
+        WebViewInterceptOptions? options = null,
+        ILogger<WebView2InterceptController>? logger = null)
     {
         _sessionStore = sessionStore;
         _adapter = adapter;
         _runtimeState = runtimeState;
+        _logger = logger;
         Options = options ?? new WebViewInterceptOptions();
         _adapter.RequestPaused += OnRequestPaused;
     }
@@ -168,6 +172,7 @@ public sealed class WebView2InterceptController : IWebViewInterceptController, I
         }
         catch (Exception ex)
         {
+            _logger?.LogError(ex, "Attaching the WebView2 intercept controller failed.");
             _runtimeState?.MarkError($"WebView2 attach failed: {ex.Message}");
             throw;
         }
@@ -264,6 +269,7 @@ public sealed class WebView2InterceptController : IWebViewInterceptController, I
         }
         catch (Exception ex)
         {
+            _logger?.LogError(ex, "Forwarding a paused WebView2 request failed. Prefix: {ErrorPrefix}", errorPrefix);
             _runtimeState?.MarkError($"{errorPrefix}: {ex.Message}");
         }
     }

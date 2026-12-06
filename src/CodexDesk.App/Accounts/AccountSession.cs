@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Text.Json;
 using Microsoft.Maui.Storage;
 
@@ -38,6 +38,7 @@ public sealed class AccountSession(LocalAccountStore local, GoogleSignIn google,
         }
         catch (Exception ex)
         {
+            CodexDesk.Diagnostics.AppDiagnostics.LogFailure("CodexDesk.Accounts.AccountSession", "Handled feature failure", ex);
             // An unreadable Windows credential must not prevent the workspace from opening.
             Debug.WriteLine($"Account session restore failed ({ex.GetType().Name}).");
             return;
@@ -75,6 +76,7 @@ public sealed class AccountSession(LocalAccountStore local, GoogleSignIn google,
             }
             catch (Exception ex) when (registering)
             {
+                CodexDesk.Diagnostics.AppDiagnostics.LogFailure("CodexDesk.Accounts.AccountSession", "Handled feature failure", ex);
                 throw new InvalidOperationException("계정은 생성되었지만 로그인 상태를 저장할 수 없습니다. 다시 로그인해 주세요.", ex);
             }
             Current = profile;

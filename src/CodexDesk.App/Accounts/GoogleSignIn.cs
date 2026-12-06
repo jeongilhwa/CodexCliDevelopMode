@@ -1,4 +1,4 @@
-using System.Net;
+﻿using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
@@ -43,12 +43,14 @@ public sealed class GoogleSignIn(HttpClient http, Func<Uri, Task<bool>> openBrow
             }
             return await GetProfileAsync(code, verifier, redirect, deadline.Token).ConfigureAwait(false);
         }
-        catch (OperationCanceledException) when (!token.IsCancellationRequested)
+        catch (OperationCanceledException loggedException) when (!token.IsCancellationRequested)
         {
+            CodexDesk.Diagnostics.AppDiagnostics.LogWarning("CodexDesk.Accounts.GoogleSignIn", "Google sign-in timed out", loggedException);
             throw new InvalidOperationException("Google 로그인 시간이 만료되었습니다. 다시 시도해 주세요.");
         }
-        catch (HttpRequestException)
+        catch (HttpRequestException loggedException)
         {
+            CodexDesk.Diagnostics.AppDiagnostics.LogFailure("CodexDesk.Accounts.GoogleSignIn", "Handled feature failure", loggedException);
             throw new InvalidOperationException("Google에 연결할 수 없습니다. 네트워크 연결을 확인해 주세요.");
         }
     }
@@ -67,6 +69,7 @@ public sealed class GoogleSignIn(HttpClient http, Func<Uri, Task<bool>> openBrow
             }
             catch (HttpListenerException ex)
             {
+                CodexDesk.Diagnostics.AppDiagnostics.LogFailure("CodexDesk.Accounts.GoogleSignIn", "Handled feature failure", ex);
                 listener.Close();
                 // HTTP.sys reports an occupied prefix as ERROR_ALREADY_EXISTS.
                 if (ex.NativeErrorCode != 183)

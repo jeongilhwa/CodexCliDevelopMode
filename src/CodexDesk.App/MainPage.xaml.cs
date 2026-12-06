@@ -72,13 +72,6 @@ public partial class MainPage : ContentPage
     private bool _snapshotModalHidWebView;
     private bool _isInterceptQueuePanelOpen;
 
-    private enum WorkspaceTab
-    {
-        Codex,
-        WebBrowser,
-        NetworkCapture
-    }
-
     private enum NetworkScrollTarget
     {
         None,
@@ -167,6 +160,8 @@ public partial class MainPage : ContentPage
     private KeyboardHookProc? _keyboardHookProc;
     private bool _windowChromeConfigured;
     private bool _webViewKeyboardBridgeAttached;
+    private bool _webViewDiagnosticHandlersAttached;
+    private bool _webViewDiagnosticScriptRegistered;
     private bool _webViewInspectorModeEnabled;
     private bool _webViewNetworkCaptureEnabled;
     private bool _webViewNetworkDomainEnabled;
@@ -311,13 +306,12 @@ public partial class MainPage : ContentPage
 
     private void OnWorkspaceTabClicked(object? sender, EventArgs e)
     {
-        if (sender is not Element target || string.IsNullOrWhiteSpace(target.ClassId))
+        if (sender is not TapGestureRecognizer recognizer ||
+            !WorkspaceTabSelectionSupport.TryResolve(recognizer.CommandParameter, out var tab))
         {
-            return;
-        }
-
-        if (!Enum.TryParse<WorkspaceTab>(target.ClassId, ignoreCase: true, out var tab))
-        {
+            CodexDesk.Diagnostics.AppDiagnostics.LogWarning(
+                "CodexDesk.MainPage.Navigation",
+                $"Ignored workspace tab tap because its command parameter was missing or invalid ({sender?.GetType().Name ?? "null"}).");
             return;
         }
 
@@ -815,6 +809,7 @@ public partial class MainPage : ContentPage
         }
         catch (Exception ex)
         {
+            CodexDesk.Diagnostics.AppDiagnostics.LogFailure("CodexDesk.MainPage.xaml", "Handled feature failure", ex);
             _browserState.SetStatus($"Network capture 저장 실패: {ex.Message}");
         }
         finally
@@ -1249,6 +1244,7 @@ public partial class MainPage : ContentPage
         }
         catch (Exception ex)
         {
+            CodexDesk.Diagnostics.AppDiagnostics.LogFailure("CodexDesk.MainPage.xaml", "Handled feature failure", ex);
             _browserState.SetStatus($"세션 URL 복사 실패: {ex.Message}");
         }
     }
@@ -1277,6 +1273,7 @@ public partial class MainPage : ContentPage
         }
         catch (Exception ex)
         {
+            CodexDesk.Diagnostics.AppDiagnostics.LogFailure("CodexDesk.MainPage.xaml", "Handled feature failure", ex);
             _browserState.SetStatus($"세션 복사 실패: {ex.Message}");
         }
     }
@@ -1310,6 +1307,7 @@ public partial class MainPage : ContentPage
         }
         catch (Exception ex)
         {
+            CodexDesk.Diagnostics.AppDiagnostics.LogFailure("CodexDesk.MainPage.xaml", "Handled feature failure", ex);
             _browserState.SetStatus($"네트워크 상세 복사 실패: {ex.Message}");
         }
     }

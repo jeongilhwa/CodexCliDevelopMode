@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
@@ -219,6 +219,7 @@ public sealed class CodexAppServerClient(ICodexAppServerProcessStartInfoFactory 
         }
         catch (Exception exception)
         {
+            CodexDesk.Diagnostics.AppDiagnostics.LogFailure("CodexDesk.Codex.AppServer.CodexAppServerClient", "Handled feature failure", exception);
             FailPendingRequests(exception);
         }
     }
@@ -257,6 +258,7 @@ public sealed class CodexAppServerClient(ICodexAppServerProcessStartInfoFactory 
         }
         catch (JsonException exception)
         {
+            CodexDesk.Diagnostics.AppDiagnostics.LogFailure("CodexDesk.Codex.AppServer.CodexAppServerClient", "Handled feature failure", exception);
             FailPendingRequests(new InvalidOperationException("Codex app-server emitted invalid JSON-RPC.", exception));
         }
     }
@@ -273,8 +275,11 @@ public sealed class CodexAppServerClient(ICodexAppServerProcessStartInfoFactory 
         EventReceived?.Invoke(this, new CodexAppServerEvent(method, parameters));
     }
 
-    private void PublishStandardError(string line) =>
+    private void PublishStandardError(string line)
+    {
+        CodexDesk.Diagnostics.AppDiagnostics.LogWarning("CodexDesk.Codex.AppServer.CodexAppServerClient", $"Codex app-server stderr: {line}");
         EventReceived?.Invoke(this, new CodexAppServerEvent(StandardErrorMethod, JsonSerializer.SerializeToElement(new { message = line })));
+    }
 
     private static bool TryGetMethod(JsonElement message, out string method)
     {
