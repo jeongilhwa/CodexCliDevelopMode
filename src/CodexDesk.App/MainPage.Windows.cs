@@ -302,6 +302,7 @@ public partial class MainPage : ContentPage
         if (Application.Current?.Windows.FirstOrDefault()?.Handler?.PlatformView
             is not Microsoft.UI.Xaml.Window nativeWindow)
         {
+            CodexDesk.Diagnostics.AppDiagnostics.LogWarning("CodexDesk.MainPage.KeyboardHook", "Could not get the native window for the keyboard hook.");
             System.Diagnostics.Debug.WriteLine("[KeyboardHook] Failed to get native window");
             return;
         }
@@ -324,6 +325,7 @@ public partial class MainPage : ContentPage
         var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(nativeWindow);
         if (hwnd == IntPtr.Zero)
         {
+            CodexDesk.Diagnostics.AppDiagnostics.LogWarning("CodexDesk.MainPage.KeyboardHook", "The native window handle was empty.");
             System.Diagnostics.Debug.WriteLine("[KeyboardHook] Window handle is null");
             return;
         }
@@ -341,6 +343,7 @@ public partial class MainPage : ContentPage
         if (_keyboardHookHandle == IntPtr.Zero)
         {
             var error = Marshal.GetLastWin32Error();
+            CodexDesk.Diagnostics.AppDiagnostics.LogWarning("CodexDesk.MainPage.KeyboardHook", $"Failed to install the keyboard hook. Win32 error={error}.");
             System.Diagnostics.Debug.WriteLine($"[KeyboardHook] Failed to install. Win32 error={error}");
         }
         else

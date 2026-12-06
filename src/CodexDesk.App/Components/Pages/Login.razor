@@ -1,4 +1,4 @@
-@page "/login"
+﻿@page "/login"
 @using CodexDesk.Accounts
 @implements IDisposable
 @inject AccountSession Session
@@ -160,10 +160,12 @@
         }
         catch (InvalidOperationException ex)
         {
+            CodexDesk.Diagnostics.AppDiagnostics.LogFailure("CodexDesk.Components.Pages.Login", "Handled feature failure", ex);
             _error = ex.Message;
         }
-        catch (Exception)
+        catch (Exception loggedException)
         {
+            CodexDesk.Diagnostics.AppDiagnostics.LogFailure("CodexDesk.Components.Pages.Login", "Handled feature failure", loggedException);
             _error = "요청을 완료할 수 없습니다. 잠시 후 다시 시도해 주세요.";
         }
         finally

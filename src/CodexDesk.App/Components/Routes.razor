@@ -1,6 +1,16 @@
 ﻿<Router AppAssembly="typeof(MauiProgram).Assembly" NotFoundPage="typeof(Pages.NotFound)">
     <Found Context="routeData">
-        <RouteView RouteData="routeData" DefaultLayout="typeof(Layout.MainLayout)" />
-        <FocusOnNavigate RouteData="routeData" Selector="h1" />
+        <LoggingErrorBoundary>
+            <ChildContent>
+                <RouteView RouteData="routeData" DefaultLayout="typeof(Layout.MainLayout)" />
+                <FocusOnNavigate RouteData="routeData" Selector="h1" />
+            </ChildContent>
+            <ErrorContent>
+                <main role="alert" class="app-error-fallback">
+                    <h1>화면을 표시하지 못했습니다.</h1>
+                    <p>오류 로그 폴더: @CodexDesk.Diagnostics.AppDiagnostics.LogDirectory</p>
+                </main>
+            </ErrorContent>
+        </LoggingErrorBoundary>
     </Found>
 </Router>

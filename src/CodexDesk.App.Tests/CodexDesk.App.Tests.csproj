@@ -20,6 +20,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <None Include="..\CodexDesk.App\MainPage.xaml" Link="Fixtures\MainPage.xaml" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\\CodexDesk.App\\CodexDesk.App.csproj" />
     <ProjectReference Include="..\\InterceptKit.Core\\InterceptKit.Core.csproj" />
     <ProjectReference Include="..\\InterceptKit.Presentation\\InterceptKit.Presentation.csproj" />

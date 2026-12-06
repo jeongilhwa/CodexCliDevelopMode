@@ -1,4 +1,4 @@
-using System.Text.Json;
+﻿using System.Text.Json;
 using CodexDesk.Models;
 
 namespace CodexDesk.Services;
@@ -58,6 +58,7 @@ public sealed class CodexPromptMacroService
         }
         catch (Exception ex)
         {
+            CodexDesk.Diagnostics.AppDiagnostics.LogFailure("CodexDesk.PromptMacros.Services.CodexPromptMacroService", "Handled feature failure", ex);
             System.Diagnostics.Debug.WriteLine($"[CodexPromptMacroService.Load] Failed: {ex}");
             lock (_sync)
             {

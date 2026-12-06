@@ -133,7 +133,7 @@
                             StrokeThickness="0"
                             StrokeShape="RoundRectangle 14">
                         <Border.GestureRecognizers>
-                            <TapGestureRecognizer Tapped="OnWorkspaceTabClicked" />
+                            <TapGestureRecognizer Tapped="OnWorkspaceTabClicked" CommandParameter="Codex" />
                         </Border.GestureRecognizers>
                         <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
                             <Border x:Name="CodexNavigationIcon"
@@ -174,7 +174,7 @@
                             StrokeThickness="0"
                             StrokeShape="RoundRectangle 14">
                         <Border.GestureRecognizers>
-                            <TapGestureRecognizer Tapped="OnWorkspaceTabClicked" />
+                            <TapGestureRecognizer Tapped="OnWorkspaceTabClicked" CommandParameter="WebBrowser" />
                         </Border.GestureRecognizers>
                         <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
                             <Border x:Name="WebBrowserNavigationIcon"
@@ -214,7 +214,7 @@
                             StrokeThickness="0"
                             StrokeShape="RoundRectangle 14">
                         <Border.GestureRecognizers>
-                            <TapGestureRecognizer Tapped="OnWorkspaceTabClicked" />
+                            <TapGestureRecognizer Tapped="OnWorkspaceTabClicked" CommandParameter="NetworkCapture" />
                         </Border.GestureRecognizers>
                         <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
                             <Border x:Name="NetworkCaptureNavigationIcon"

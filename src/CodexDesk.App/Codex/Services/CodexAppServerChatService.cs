@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 using System.Text.Json;
 using CodexDesk.AppServer;
 using CodexDesk.Models;
@@ -94,6 +94,7 @@ public sealed class CodexAppServerChatService : IDisposable
         }
         catch (Exception exception)
         {
+            CodexDesk.Diagnostics.AppDiagnostics.LogFailure("CodexDesk.Codex.Services.CodexAppServerChatService", "Handled feature failure", exception);
             if (threadId is not null) CancelBrowserTurn(threadId);
             Publish(new(CodexAppServerChatEventKind.TurnFailed, threadId ?? string.Empty, Text: exception.Message));
             throw;
@@ -248,6 +249,7 @@ public sealed class CodexAppServerChatService : IDisposable
             }
             catch (Exception exception)
             {
+                CodexDesk.Diagnostics.AppDiagnostics.LogFailure("CodexDesk.Codex.Services.CodexAppServerChatService", "Handled feature failure", exception);
                 result = new BrowserToolResult(false, $"App tool failed: {exception.Message}");
             }
         }
@@ -276,6 +278,7 @@ public sealed class CodexAppServerChatService : IDisposable
         }
         catch (Exception exception)
         {
+            CodexDesk.Diagnostics.AppDiagnostics.LogFailure("CodexDesk.Codex.Services.CodexAppServerChatService", "Handled feature failure", exception);
             Publish(new(CodexAppServerChatEventKind.TurnFailed,
                 ReadString(request.Parameters, "threadId") ?? string.Empty,
                 ReadString(request.Parameters, "turnId"),
@@ -475,6 +478,14 @@ public sealed class CodexAppServerChatService : IDisposable
             _ => (CodexAppServerChatEventKind?)null
         };
         if (kind is null) return;
+
+        if (kind == CodexAppServerChatEventKind.TurnFailed)
+        {
+            var errorMessage = ReadString(ReadObject(turn, "error"), "message");
+            CodexDesk.Diagnostics.AppDiagnostics.LogWarning(
+                "CodexDesk.Codex.AppServerChatService",
+                string.IsNullOrWhiteSpace(errorMessage) ? "Codex app-server turn failed." : $"Codex app-server turn failed: {errorMessage}");
+        }
 
         CancelBrowserTurn(threadId);
         RemoveTurnApprovals(threadId, turnId);

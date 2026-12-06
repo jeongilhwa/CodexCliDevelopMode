@@ -765,14 +765,12 @@ internal static class WebViewCookieExportSupport
 
     private static bool GetDevToolsHttpOnly(string[] metadata)
     {
-        var markers = GetDevToolsBooleanMarkers(metadata);
-        return markers.Count > 0 && markers[0];
+        return GetDevToolsBoolean(metadata, index: 2);
     }
 
     private static bool GetDevToolsSecure(string[] metadata)
     {
-        var markers = GetDevToolsBooleanMarkers(metadata);
-        return markers.Count > 1 && markers[1];
+        return GetDevToolsBoolean(metadata, index: 3);
     }
 
     private static string? GetDevToolsSameSite(string[] metadata)
@@ -793,13 +791,8 @@ internal static class WebViewCookieExportSupport
         return string.Equals(value?.Trim(), "✓", StringComparison.Ordinal);
     }
 
-    private static List<bool> GetDevToolsBooleanMarkers(string[] metadata)
-    {
-        return GetMeaningfulDevToolsMetadata(metadata)
-            .Where(IsDevToolsCheckmark)
-            .Select(static _ => true)
-            .ToList();
-    }
+    private static bool GetDevToolsBoolean(string[] metadata, int index) =>
+        index < metadata.Length && IsDevToolsCheckmark(metadata[index]);
 
     private static IEnumerable<string> GetMeaningfulDevToolsMetadata(string[] metadata)
     {

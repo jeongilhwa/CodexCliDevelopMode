@@ -1,4 +1,4 @@
-using System.Text.Json;
+﻿using System.Text.Json;
 
 namespace CodexDesk.Services;
 
@@ -40,12 +40,14 @@ public sealed class BrowserAutomationService : IBrowserAutomationService
         }
         catch (ArgumentException exception)
         {
+            CodexDesk.Diagnostics.AppDiagnostics.LogWarning("CodexDesk.Browser.Services.BrowserAutomationService", $"Rejected browser tool '{tool}'.", exception);
             return new BrowserToolResult(false, exception.Message);
         }
 
         var host = Volatile.Read(ref _host);
         if (host is null)
         {
+            CodexDesk.Diagnostics.AppDiagnostics.LogWarning("CodexDesk.Browser.Services.BrowserAutomationService", $"Browser tool '{tool}' called before the native host was ready.");
             return new BrowserToolResult(false, "The embedded browser is not ready.");
         }
 
@@ -54,7 +56,13 @@ public sealed class BrowserAutomationService : IBrowserAutomationService
         {
             await _executionLock.WaitAsync(cancellationToken).ConfigureAwait(false);
             lockAcquired = true;
-            return await host(action, cancellationToken).ConfigureAwait(false);
+            var result = await host(action, cancellationToken).ConfigureAwait(false);
+            if (!result.Success)
+            {
+                CodexDesk.Diagnostics.AppDiagnostics.LogWarning("CodexDesk.Browser.Services.BrowserAutomationService", $"Browser tool '{tool}' returned an unsuccessful result.");
+            }
+
+            return result;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -62,6 +70,7 @@ public sealed class BrowserAutomationService : IBrowserAutomationService
         }
         catch (Exception exception)
         {
+            CodexDesk.Diagnostics.AppDiagnostics.LogFailure("CodexDesk.Browser.Services.BrowserAutomationService", "Handled feature failure", exception);
             return new BrowserToolResult(false, $"Browser action failed: {exception.Message}");
         }
         finally

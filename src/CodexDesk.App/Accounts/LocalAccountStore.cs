@@ -1,4 +1,4 @@
-using System.Net.Mail;
+﻿using System.Net.Mail;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -36,8 +36,9 @@ public sealed class LocalAccountStore(string directory)
             {
                 File.Move(temporary, path, overwrite: false);
             }
-            catch (IOException) when (File.Exists(path))
+            catch (IOException loggedException) when (File.Exists(path))
             {
+                CodexDesk.Diagnostics.AppDiagnostics.LogWarning("CodexDesk.Accounts.LocalAccountStore", "Account registration found an existing account", loggedException);
                 throw new InvalidOperationException("이 PC에 이미 가입한 이메일입니다.");
             }
         }

@@ -1,4 +1,4 @@
-@implements IDisposable
+﻿@implements IDisposable
 @inject WorkspaceNavigationService WorkspaceNavigation
 @inject WorkspaceMenu Menu
 @inject IServiceProvider Services
@@ -44,6 +44,7 @@
         }
         catch (Exception exception)
         {
+            CodexDesk.Diagnostics.AppDiagnostics.LogFailure("CodexDesk.Components.Layout.Sidebar", "Handled feature failure", exception);
             _actionError = exception.GetBaseException().Message;
         }
     }

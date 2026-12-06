@@ -1,4 +1,4 @@
-@page "/runtime-menu"
+﻿@page "/runtime-menu"
 @implements IDisposable
 @inject WorkspaceMenu Menu
 @inject RoslynDraftStore Drafts
@@ -116,6 +116,7 @@
         }
         catch (Exception exception)
         {
+            CodexDesk.Diagnostics.AppDiagnostics.LogFailure("CodexDesk.Components.Pages.RuntimeMenu", "Handled feature failure", exception);
             if (revision == _revision) _status = exception.GetBaseException().Message;
         }
         finally

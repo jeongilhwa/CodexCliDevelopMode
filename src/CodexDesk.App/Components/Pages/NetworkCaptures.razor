@@ -1,4 +1,4 @@
-@page "/network-captures"
+﻿@page "/network-captures"
 @implements IDisposable
 @inject BrowserStateService BrowserState
 @inject NetworkCaptureStateService NetworkCaptureState
@@ -299,6 +299,7 @@
         }
         catch (Exception exception)
         {
+            CodexDesk.Diagnostics.AppDiagnostics.LogFailure("CodexDesk.Components.Pages.NetworkCaptures", "Handled feature failure", exception);
             _analysisMessage = $"Could not save capture: {exception.Message}";
         }
         finally
