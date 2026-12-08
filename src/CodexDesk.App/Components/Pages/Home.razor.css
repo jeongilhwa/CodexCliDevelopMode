@@ -972,9 +972,9 @@ button:disabled {
     input,
     textarea,
     select {
-        background: rgba(16, 27, 31, 0.88);
-        border-color: rgba(183, 221, 232, 0.14);
-        color: inherit;
+        background: #ffffff;
+        border-color: #8299a8;
+        color: #182b3c;
     }
 
     .ghost {
@@ -1150,7 +1150,33 @@ button:disabled {
 .message.assistant header { color: #526b7d; }
 .message.assistant pre { color: #1d3448; }
 
-.history-open { margin-left: auto; flex-shrink: 0; }
+.chat-header-actions { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+.chat-panel .panel-header { align-items: center; }
+.history-open { margin-left: 0; flex-shrink: 0; }
+.workspace-open { flex-shrink: 0; }
+.workspace-editor { display: flex; align-items: end; justify-content: flex-end; gap: 8px; flex-wrap: wrap; margin: 0 0 12px auto; padding: 12px; max-width: min(760px, 100%); border: 1px solid #aebfcb; border-radius: 9px; background: #f3f7fa; }
+.workspace-editor .field { min-width: 220px; flex: 1 1 340px; }
+.workspace-editor .field span { display: block; margin-bottom: 5px; color: #344b5b !important; }
+.workspace-editor input { width: 100%; min-height: 38px; padding: 7px 10px; border: 1px solid #8299a8; border-radius: 6px; color: #17272e !important; background: #fff !important; opacity: 1; }
+.workspace-editor input::placeholder { color: #647986 !important; opacity: 1; }
+.workspace-editor small { flex-basis: 100%; color: #435966; text-align: right; }
+@media (prefers-color-scheme: dark) {
+    .workspace-editor { border-color: #536a78; background: #17272e; }
+    .workspace-editor .field span { color: #d5e2e8 !important; }
+    .workspace-editor input { border-color: #8299a8; color: #17272e !important; background: #fff !important; }
+    .workspace-editor input::placeholder { color: #647986 !important; }
+    .workspace-editor small { color: #b2c2c9; }
+}
+.page input:not([type="checkbox"]), .page textarea, .page select { color-scheme: light; }
+.page input:not([type="checkbox"]):focus, .page textarea:focus, .page select:focus { color: #182b3c; background: #fff; }
+.page input::selection, .page textarea::selection { color: #fff; background: #2563eb; }
+.chat-header-actions button { white-space: nowrap; }
+@media (max-width: 560px) {
+    .chat-panel .panel-header { height: auto; min-height: 38px; align-items: flex-start; }
+    .chat-header-actions { gap: 4px; }
+    .chat-header-actions button { padding-inline: 7px; font-size: 12px; }
+}
+
 .history-header, .history-list button { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
 .history-header h2 { margin: 0; }
 .history-list { list-style: none; padding: 0; }

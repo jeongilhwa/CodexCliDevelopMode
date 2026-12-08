@@ -1,10 +1,9 @@
-﻿@page "/chat-home"
+@page "/chat-home"
 
 @page "/chat"
 @implements IDisposable
 @inject CodexInteractiveChatService CodexCli
-@inject CodexAppServerChatService CodexChat
-@inject CodexChatSessionState ChatState
+@inject CodexChatModes Modes
 @inject RoslynDraftStore RoslynDrafts
 @inject CodexPromptMacroService CodexPromptMacroService
 @inject BrowserStateService BrowserState
@@ -25,11 +24,11 @@
 
         <div class="status-card desktop-status-card">
             <div class="status-row">
-                <span>Status</span>
+                <span>@(ActiveTab.IsBusy ? "상태" : $"{ModeName} · 상태")</span>
                 <strong>@StatusLabel</strong>
                 @if (ActiveTab.IsBusy) { <small class="activity-hint">@ActivityTimingLabel</small> }
             </div>
-            <button type="button" class="primary" @onclick="ShowCurrentCodexCmd">Show Current Codex CMD</button>
+            <button type="button" class="primary" @onclick="ShowCurrentCodexCmd">@CliButtonLabel</button>
             <button type="button" class="ghost" @onclick="OpenSessionModal">설정</button>
         </div>
 
@@ -48,11 +47,11 @@
                 </div>
                 <div class="status-card mobile-status-card">
                     <div class="status-row">
-                        <span>Status</span>
+                        <span>@(ActiveTab.IsBusy ? "상태" : $"{ModeName} · 상태")</span>
                         <strong>@StatusLabel</strong>
                         @if (ActiveTab.IsBusy) { <small class="activity-hint">@ActivityTimingLabel</small> }
                     </div>
-                    <button type="button" class="primary" @onclick="ShowCurrentCodexCmd">Show Current Codex CMD</button>
+                    <button type="button" class="primary" @onclick="ShowCurrentCodexCmd">@CliButtonLabel</button>
                     <button type="button" class="ghost" @onclick="OpenSessionModal">설정</button>
                 </div>
             </div>
@@ -63,8 +62,24 @@
         <div class="panel chat-panel">
             <div class="panel-header">
                 <h2>@ActiveTab.Title</h2>
-                <button type="button" class="ghost history-open" @onclick="OpenHistoryAsync">이전 대화</button>
+                <div class="chat-header-actions">
+                    <button type="button" class="ghost history-open" disabled="@IsChangingMode" @onclick="OpenHistoryAsync">이전 대화</button>
+                    <button type="button" class="ghost workspace-open" @onclick="() => IsWorkspaceEditorOpen = !IsWorkspaceEditorOpen" title="작업 폴더 설정">📁 작업 폴더</button>
+                </div>
             </div>
+
+            @if (IsWorkspaceEditorOpen)
+            {
+                <div class="workspace-editor" role="group" aria-label="작업 폴더 설정">
+                    <label class="field">
+                        <span>시작 작업 폴더</span>
+                        <input @bind="WorkspacePath" @bind:event="oninput" placeholder="폴더 경로" disabled="@ActiveTab.IsBusy" />
+                    </label>
+                    <button type="button" class="ghost" @onclick="PickWorkspaceFolderAsync" disabled="@ActiveTab.IsBusy">폴더 선택</button>
+                    <button type="button" class="primary" @onclick="SaveWorkspacePath" disabled="@ActiveTab.IsBusy">저장</button>
+                    @if (!string.IsNullOrWhiteSpace(WorkspacePathStatus)) { <small role="status">@WorkspacePathStatus</small> }
+                </div>
+            }
 
             <div class="tab-bar">
                 @foreach (var tab in _tabs)
@@ -113,7 +128,10 @@
                         <article class="@message.CssClass">
                             <header>
                                 <strong>@message.RoleLabel</strong>
-                                <span>@message.Timestamp.ToLocalTime().ToString("HH:mm:ss")</span>
+                                @if (message.Timestamp != DateTimeOffset.UnixEpoch)
+                                {
+                                    <span>@message.Timestamp.ToLocalTime().ToString("HH:mm:ss")</span>
+                                }
                             </header>
                             <pre>@message.Content</pre>
                         </article>
@@ -123,7 +141,7 @@
                     {
                         <article class="message system loading-message">
                             <header>
-                                <strong>Codex</strong>
+                                <strong>@BusyHeading</strong>
                                 <span>@(ActiveTab.BusyStartedAt?.ToLocalTime().ToString("HH:mm:ss") ?? string.Empty)</span>
                             </header>
                             <pre>@BusyIndicatorText</pre>
@@ -148,11 +166,11 @@
             <div class="composer">
                 <label class="field">
                     <span>Prompt</span>
-                    <textarea @bind="ActiveTab.DraftMessage" @bind:event="oninput" @onkeydown="HandlePromptKeyDown" placeholder="질문 또는 /기능추가 요청 내용" disabled="@ActiveTab.IsBusy"></textarea>
+                    <textarea @bind="ActiveTab.DraftMessage" @bind:event="oninput" @onkeydown="HandlePromptKeyDown" placeholder="질문 또는 /기능추가 요청 내용" disabled="@(ActiveTab.IsBusy || IsChangingMode)"></textarea>
                 </label>
 
                 <div class="button-row">
-                    <button type="button" class="primary" @onclick="SendAsync" disabled="@ActiveTab.IsBusy">Send</button>
+                    <button type="button" class="primary" @onclick="SendAsync" disabled="@(ActiveTab.IsBusy || IsChangingMode)">Send</button>
                     @if (ActiveTab.RoslynSource is not null)
                     {
                         <button type="button" class="ghost" @onclick="() => OpenRoslynDraft(ActiveTab)">기능 초안 열기</button>
@@ -181,7 +199,10 @@
                         <li @key="thread.Id">
                             <button type="button" class="ghost" disabled="@_historyBusy" @onclick="() => OpenHistoryThreadAsync(thread)">
                                 <span>@thread.Title</span>
-                                <time>@thread.UpdatedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm")</time>
+                                @if (thread.UpdatedAt != DateTimeOffset.UnixEpoch)
+                                {
+                                    <time>@thread.UpdatedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm")</time>
+                                }
                             </button>
                         </li>
                     }
@@ -209,9 +230,9 @@
     @if (IsSessionModalOpen)
     {
         <div class="session-modal-backdrop" @onclick="CloseSessionModal">
-            <section class="session-modal panel" @onclick:stopPropagation="true">
+            <section class="session-modal panel" role="dialog" aria-modal="true" aria-labelledby="chat-settings-title" @onclick:stopPropagation="true">
                 <div class="panel-header">
-                    <h2>설정</h2>
+                    <h2 id="chat-settings-title">설정</h2>
                     <p>Codex CLI와 내장 브라우저 실행 조건을 설정합니다.</p>
                 </div>
 
@@ -224,13 +245,46 @@
 
                 @if (SettingsTab == "session")
                 {
+                    <label class="field" for="chat-provider">
+                        <span>채팅 모드</span>
+                        <select id="chat-provider" @bind:get="Modes.SelectedId" @bind:set="SelectModeAsync" disabled="@(!CanChangeMode)">
+                            @foreach (var provider in Modes.Providers)
+                            {
+                                <option value="@provider.Id">@provider.DisplayName</option>
+                            }
+                        </select>
+                    </label>
+                    @if (IsChangingMode)
+                    {
+                        <p class="hint" role="status">연결을 전환하는 중…</p>
+                    }
+                    else if (!Modes.CanSwitch)
+                    {
+                        <p class="hint">진행 중인 대화가 끝나면 모드를 바꿀 수 있습니다.</p>
+                    }
+                    @if (!Modes.Current.UsesCodexCliPath)
+                    {
+                        <label class="field" for="chat-provider-command">
+                            <span>@ModeName 실행 파일</span>
+                            <input id="chat-provider-command" @bind:get="Modes.CommandPath" @bind:set="SetModeCommandAsync"
+                                   disabled="@(!CanChangeMode)" spellcheck="false" />
+                        </label>
+                    }
+                    @if (!Modes.Current.SupportsAppTools && AppToolModes.Length > 0)
+                    {
+                        <p class="hint">내장 브라우저 조작, 네트워크 캡처, 기능 초안 컴파일은 @AppToolModes 모드에서 채팅으로 요청할 수 있습니다.</p>
+                    }
+                    @if (_modeError is not null)
+                    {
+                        <p class="hint" role="alert">@_modeError</p>
+                    }
                     <label class="field">
                         <span>Workspace Path</span>
                         <input @bind="WorkspacePath" @bind:event="oninput" disabled="@ActiveTab.IsBusy" />
                     </label>
 
                     <label class="field">
-                        <span>Codex Command</span>
+                        <span>Codex CLI 실행 파일</span>
                         <input @bind="CommandPath" @bind:event="oninput" disabled="@ActiveTab.IsBusy" />
                     </label>
 
@@ -459,6 +513,47 @@
     private ChatTab ActiveTab => _tabs.FirstOrDefault(t => t.Id == _activeTabId) ?? _tabs[0];
 
     private string WorkspacePath { get; set; } = string.Empty;
+    private bool IsWorkspaceEditorOpen { get; set; }
+    private string WorkspacePathStatus { get; set; } = string.Empty;
+    private const string WorkspacePathPreferenceKey = "codex.chat.workspace-path";
+
+    private void SaveWorkspacePath()
+    {
+        var path = WorkspacePath.Trim();
+        if (string.IsNullOrWhiteSpace(path) || !Directory.Exists(path))
+        {
+            WorkspacePathStatus = "폴더 경로를 확인해 주세요.";
+            return;
+        }
+
+        WorkspacePath = Path.GetFullPath(path);
+        Preferences.Default.Set(WorkspacePathPreferenceKey, WorkspacePath);
+        WorkspacePathStatus = "시작 작업 폴더를 저장했습니다.";
+        IsWorkspaceEditorOpen = false;
+    }
+
+    private async Task PickWorkspaceFolderAsync()
+    {
+        var picker = new Windows.Storage.Pickers.FolderPicker
+        {
+            SuggestedStartLocation = Windows.Storage.Pickers.PickerLocationId.DocumentsLibrary
+        };
+        picker.FileTypeFilter.Add("*");
+
+        var nativeWindow = Application.Current?.Windows.FirstOrDefault()?.Handler?.PlatformView as Microsoft.UI.Xaml.Window;
+        if (nativeWindow is null)
+        {
+            WorkspacePathStatus = "폴더 선택 창을 열 수 없습니다.";
+            return;
+        }
+
+        WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(nativeWindow));
+        var folder = await picker.PickSingleFolderAsync();
+        if (folder is null) return;
+
+        WorkspacePath = folder.Path;
+        SaveWorkspacePath();
+    }
 
     private string CommandPath { get; set; } = string.Empty;
 
@@ -500,11 +595,13 @@
         string.Equals(SelectedUserAgentPresetKey, BrowserUserAgentPreference.CustomPresetKey, StringComparison.Ordinal);
     private string StatusLabel =>
         ActiveTab.IsBusy
-            ? BusyIndicatorText
+            ? $"{BusyHeading} · {BusyIndicatorText}"
             : string.IsNullOrWhiteSpace(ActiveTab.ThreadId)
                 ? "Ready for a new conversation"
                 : "Attached to an existing thread";
 
+    private string ActivitySource => ActiveTab.IsGeneratingRoslyn ? "Codex CLI" : ModeName;
+    private string BusyHeading => $"{ActivitySource} 작업 중";
     private string StopButtonLabel => ActiveTab.IsStopping ? "중지 중…" : "Stop";
     private string BusyIndicatorText => ActiveTab.IsStopping ? StopButtonLabel : $"{ActiveTab.ActivityText}{new string('.', _loadingDotCount)}";
 
@@ -515,8 +612,8 @@
             var elapsed = DateTimeOffset.Now - (ActiveTab.BusyStartedAt ?? DateTimeOffset.Now);
             var elapsedText = $"{(int)elapsed.TotalMinutes:00}:{elapsed.Seconds:00}";
             var lastSignal = ActiveTab.LastSignalAt is { } observedAt
-                ? $"마지막 app-server 이벤트 {(int)Math.Max(0, (DateTimeOffset.Now - observedAt).TotalSeconds)}초 전"
-                : "app-server 이벤트 대기 중";
+                ? $"마지막 {ActivitySource} 이벤트 {(int)Math.Max(0, (DateTimeOffset.Now - observedAt).TotalSeconds)}초 전"
+                : $"{ActivitySource} 이벤트 대기 중";
             return $"진행 {elapsedText} · {lastSignal}";
         }
     }
@@ -526,15 +623,17 @@
 
     protected override async Task OnInitializedAsync()
     {
-        if (_tabs.Count == 0) AddNewTab();
-        ChatState.AttachDispatcher(this, action => { _ = InvokeAsync(action); });
+        Modes.Changed += OnModeChanged;
+        AttachChatState();
         WorkspaceNavigation.SettingsRequested += OnSettingsRequested;
         if (WorkspaceNavigation.TakePendingSettingsTab() is { } requestedTab)
         {
             OpenSettingsTab(requestedTab);
         }
         CommandPath = CodexCli.GetDefaultCommandPath();
-        WorkspacePath = CodexCli.GetDefaultWorkspacePath();
+        var defaultWorkspacePath = CodexCli.GetDefaultWorkspacePath();
+        var savedWorkspacePath = Preferences.Default.Get(WorkspacePathPreferenceKey, defaultWorkspacePath);
+        WorkspacePath = Directory.Exists(savedWorkspacePath) ? savedWorkspacePath : defaultWorkspacePath;
         await BrowserState.EnsureInitializedAsync();
         RefreshBrowserUserAgentPreference();
         PasswordAutosaveEnabled = BrowserState.PasswordAutosaveEnabled;
@@ -542,7 +641,6 @@
         CodexPromptMacroService.PromptRequested += OnExternalPromptRequested;
         CodexPromptMacroService.Load();
         CodexPromptMacros = CodexPromptMacroService.Macros.ToList();
-        ChatState.Changed += OnChatStateChanged;
         if (_tabs.Any(t => t.IsBusy)) StartLoadingIndicator();
 
         var pendingPrompt = CodexPromptMacroService.TakePendingPrompt();
@@ -592,7 +690,7 @@
     private async Task SendAsync()
     {
         var tab = ActiveTab;
-        if (tab.IsBusy || string.IsNullOrWhiteSpace(tab.DraftMessage))
+        if (IsChangingMode || tab.IsBusy || string.IsNullOrWhiteSpace(tab.DraftMessage))
         {
             return;
         }
@@ -600,14 +698,13 @@
         var prompt = tab.DraftMessage.Trim();
         tab.DraftMessage = string.Empty;
         tab.PendingPromptNotice = string.Empty;
-        await InvokeAsync(StateHasChanged);
         await SendPromptAsync(prompt, addAsUserMessage: true, tab);
     }
 
     private async Task SendPromptAsync(string prompt, bool addAsUserMessage, ChatTab? targetTab = null)
     {
         var tab = targetTab ?? ActiveTab;
-        if (tab.IsBusy || string.IsNullOrWhiteSpace(prompt))
+        if (IsChangingMode || !_tabs.Contains(tab) || tab.IsBusy || string.IsNullOrWhiteSpace(prompt))
         {
             return;
         }
@@ -629,7 +726,7 @@
         tab.IsBusy = true;
         tab.BusyStartedAt = DateTimeOffset.Now;
         tab.LastSignalAt = null;
-        tab.ActivityText = "App-server 연결 중";
+        tab.ActivityText = "연결 중";
         tab.ActiveItemId = null;
         StartLoadingIndicator();
         var run = new CancellationTokenSource();
@@ -645,15 +742,17 @@
 
         try
         {
-            await ChatState.TurnStartLock.WaitAsync(run.Token);
+            var state = ChatState;
+            var chat = CodexChat;
+            await state.TurnStartLock.WaitAsync(run.Token);
             try
             {
-                ChatState.StartingTab = tab;
-                tab.ThreadId = await CodexChat.StartTurnAsync(
+                state.StartingTab = tab;
+                tab.ThreadId = await chat.StartTurnAsync(
                 new CodexChatRequest(
                     prompt,
                     WorkspacePath.Trim(),
-                    CommandPath.Trim(),
+                    ChatCommandPath,
                     string.IsNullOrWhiteSpace(Model) ? null : Model.Trim(),
                     tab.ThreadId,
                     AllowWorkspaceWrite),
@@ -661,8 +760,8 @@
             }
             finally
             {
-                ChatState.StartingTab = null;
-                ChatState.TurnStartLock.Release();
+                state.StartingTab = null;
+                state.TurnStartLock.Release();
             }
         }
         catch (OperationCanceledException)
@@ -1025,6 +1124,12 @@
 
     private void ShowCurrentCodexCmd()
     {
+        if (!Modes.Current.SupportsCodexCliResume)
+        {
+            OpenCodexCli();
+            return;
+        }
+
         // Freeze the active tab at click time so resume target and preview stay in sync.
         var activeTabId = _activeTabId;
         var tab = _tabs.FirstOrDefault(t => t.Id == activeTabId) ?? ActiveTab;
@@ -1064,7 +1169,7 @@
         foreach (var message in previewMessages)
         {
             var role = message.RoleLabel;
-            lines.Add($"[{message.Timestamp:yyyy-MM-dd HH:mm:ss}] {role}");
+            lines.Add(message.Timestamp == DateTimeOffset.UnixEpoch ? role : $"[{message.Timestamp:yyyy-MM-dd HH:mm:ss}] {role}");
             lines.Add(message.Content);
             lines.Add(string.Empty);
         }
@@ -1123,6 +1228,7 @@
 
     private void OpenSettingsTab(string tab)
     {
+        CloseHistory();
         SettingsTab = tab;
         IsHamburgerOpen = false;
         IsSessionModalOpen = true;
@@ -1410,7 +1516,7 @@
                 : $"{tab.DraftMessage}{Environment.NewLine}{macro.Text}";
         }
 
-        if (macro.AutoSend && !tab.IsBusy)
+        if (macro.AutoSend && !IsChangingMode && tab == ActiveTab && !tab.IsBusy)
         {
             await SendAsync();
             return;
@@ -1460,8 +1566,8 @@
     {
         _disposed = true;
         CloseHistory();
-        ChatState.DetachDispatcher(this);
-        ChatState.Changed -= OnChatStateChanged;
+        Modes.Changed -= OnModeChanged;
+        DetachChatState();
         WorkspaceNavigation.SettingsRequested -= OnSettingsRequested;
         CodexPromptMacroService.KeyObserved -= OnMacroKeyObserved;
         CodexPromptMacroService.PromptRequested -= OnExternalPromptRequested;

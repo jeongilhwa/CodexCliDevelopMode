@@ -184,12 +184,66 @@
 .page textarea:focus {
     outline: none;
     border-color: rgba(33, 112, 139, 0.45);
+    background-color: #ffffff;
+    color: #182b3c;
+    color-scheme: light;
     box-shadow: 0 0 0 0.22rem rgba(70, 140, 163, 0.16);
+}
+
+.page input:not([type="checkbox"]),
+.page textarea,
+.page select {
+    color-scheme: light;
+}
+
+.page input::selection,
+.page textarea::selection {
+    color: #ffffff;
+    background: #2563eb;
 }
 
 .page textarea {
     min-height: 9rem;
     resize: vertical;
+}
+
+.page .session-modal select {
+    color-scheme: light;
+    --select-surface: #ffffff;
+    --select-text: #182b3c;
+    --select-border: #697d88;
+    --select-accent: #176481;
+    --select-on-accent: #ffffff;
+    --select-muted: #526570;
+    --select-disabled: #edf2f4;
+    width: 100%;
+    padding: 0.75rem 1rem;
+    border: 1px solid var(--select-border);
+    border-radius: 1rem;
+    background-color: var(--select-surface);
+    color: var(--select-text);
+    font: inherit;
+}
+
+.page .session-modal select option {
+    background-color: var(--select-surface);
+    color: var(--select-text);
+}
+
+.page .session-modal select option:checked {
+    background-color: var(--select-accent);
+    color: var(--select-on-accent);
+}
+
+.page .session-modal select:focus-visible {
+    outline: 2px solid var(--select-accent);
+    outline-offset: 2px;
+}
+
+.page .session-modal select:disabled {
+    background-color: var(--select-disabled);
+    color: var(--select-muted);
+    opacity: 1;
 }
 
 .toggle {
@@ -563,6 +617,17 @@
 }
 
 @media (prefers-color-scheme: dark) {
+    .page .session-modal select {
+        color-scheme: dark;
+        --select-surface: #17272e;
+        --select-text: #e8eff2;
+        --select-border: #8a9fa9;
+        --select-accent: #9cd8eb;
+        --select-on-accent: #122932;
+        --select-muted: #b2c2c9;
+        --select-disabled: #25353c;
+    }
+
     .shell-frame {
         background:
             radial-gradient(circle at top left, rgba(101, 176, 191, 0.18), transparent 34%),
@@ -602,9 +667,9 @@
 
     .page input,
     .page textarea {
-        background: rgba(16, 27, 31, 0.88);
-        border-color: rgba(183, 221, 232, 0.14);
-        color: inherit;
+        background: #ffffff;
+        border-color: #8299a8;
+        color: #182b3c;
     }
 
     .ghost,

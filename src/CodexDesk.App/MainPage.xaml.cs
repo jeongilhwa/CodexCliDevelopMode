@@ -165,6 +165,10 @@ public partial class MainPage : ContentPage
     private bool _webViewInspectorModeEnabled;
     private bool _webViewNetworkCaptureEnabled;
     private bool _webViewNetworkDomainEnabled;
+    private bool _popupBrowserIsActive;
+    private UI.Window? _loginPopupWindow;
+    private Microsoft.UI.Xaml.Controls.WebView2? _loginPopupWebView;
+    private bool _loginPopupCloseHandlerAttached;
     private bool _webViewNewWindowHandlerAttached;
     private bool _webViewInspectorScriptRegistered;
     private bool _webViewInstagramLoginRedirectScriptRegistered;

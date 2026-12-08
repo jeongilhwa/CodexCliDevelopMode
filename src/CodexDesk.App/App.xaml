@@ -12,6 +12,22 @@
                 https://go.microsoft.com/fwlink/?linkid=2282329
             -->
 
+            <Style TargetType="Entry">
+                <Setter Property="BackgroundColor" Value="#FFFFFF" />
+                <Setter Property="TextColor" Value="#182B3C" />
+                <Setter Property="PlaceholderColor" Value="#66788A" />
+            </Style>
+            <Style TargetType="Editor">
+                <Setter Property="BackgroundColor" Value="#FFFFFF" />
+                <Setter Property="TextColor" Value="#182B3C" />
+                <Setter Property="PlaceholderColor" Value="#66788A" />
+            </Style>
+            <Style TargetType="SearchBar">
+                <Setter Property="BackgroundColor" Value="#FFFFFF" />
+                <Setter Property="TextColor" Value="#182B3C" />
+                <Setter Property="PlaceholderColor" Value="#66788A" />
+            </Style>
+
         </ResourceDictionary>
     </Application.Resources>
 </Application>

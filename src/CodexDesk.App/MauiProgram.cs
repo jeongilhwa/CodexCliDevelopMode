@@ -1,5 +1,7 @@
 ﻿using CodexDesk.Accounts;
 using CodexDesk.Diagnostics;
+using CodexDesk.Services;
+using CodexDesk.AppServer;
 using InterceptKit.Core;
 using InterceptKit.Presentation;
 using InterceptKit.WebView;
@@ -24,10 +26,16 @@ public static class MauiProgram
 		builder.Services.AddSingleton<CodexDesk.Services.CodexInteractiveChatService>();
 		builder.Services.AddSingleton<CodexDesk.AppServer.ICodexAppServerProcessStartInfoFactory, CodexDesk.AppServer.CodexAppServerProcessStartInfoFactory>();
 		builder.Services.AddSingleton<CodexDesk.AppServer.ICodexAppServerClient, CodexDesk.AppServer.CodexAppServerClient>();
-		builder.Services.AddSingleton<CodexDesk.Services.CodexAppServerChatService>();
 		builder.Services.AddSingleton<CodexDesk.Services.RoslynFeatureCompiler>();
 		builder.Services.AddSingleton<CodexDesk.Services.RoslynDraftStore>();
-		builder.Services.AddSingleton<CodexDesk.Services.CodexChatSessionState>();
+		builder.Services.AddChatProvider("app-server", "App Server", "codex",
+			sp => ActivatorUtilities.CreateInstance<CodexAppServerChatService>(sp),
+			usesCodexCliPath: true, supportsAppTools: true, supportsCodexCliResume: true);
+		builder.Services.AddSingleton(_ => new CodexAcpClient());
+		builder.Services.AddChatProvider("codex-acp", "Codex ACP", "codex-acp",
+			sp => new CodexAppServerChatService(sp.GetRequiredService<CodexAcpClient>()));
+		builder.Services.AddSingleton<IPreferences>(_ => Preferences.Default);
+		builder.Services.AddSingleton<CodexChatModes>();
 		builder.Services.AddSingleton<CodexDesk.Services.CodexPromptMacroService>();
 		builder.Services.AddSingleton<CodexDesk.Services.BrowserStateService>();
 		builder.Services.AddSingleton<CodexDesk.Services.BrowserAutomationService>();

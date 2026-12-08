@@ -386,6 +386,7 @@
                                                Placeholder="https://www.google.com/"
                                                FontFamily="Bahnschrift"
                                                FontSize="14"
+                                               BackgroundColor="#FFFFFF"
                                                TextColor="#536972"
                                                PlaceholderColor="#6B8793"
                                                ClearButtonVisibility="WhileEditing"

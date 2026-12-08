@@ -262,8 +262,68 @@ public partial class MainPage : ContentPage
     }
 
 #if WINDOWS
+    private async Task<CoreWebView2?> EnsureLoginPopupWindowAsync(CoreWebView2 opener)
+    {
+        CoreWebView2? popupCore = null;
+        await MainThread.InvokeOnMainThreadAsync(async () =>
+        {
+            if (_loginPopupWindow is null || _loginPopupWebView is null)
+            {
+                var popupWebView = new UI.Controls.WebView2();
+                var popupWindow = new UI.Window
+                {
+                    Title = "CodexDesk - Login popup",
+                    Content = popupWebView
+                };
+                popupWindow.Closed += (_, _) => OnLoginPopupWindowClosed();
+                _loginPopupWebView = popupWebView;
+                _loginPopupWindow = popupWindow;
+                _loginPopupCloseHandlerAttached = false;
+                popupWindow.Activate();
+
+                var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(popupWindow);
+                var windowId = Microsoft.UI.Win32Interop.GetWindowIdFromWindow(hwnd);
+                var appWindow = AppWindow.GetFromWindowId(windowId);
+                appWindow.Resize(new Windows.Graphics.SizeInt32(900, 700));
+            }
+
+            if (_loginPopupWebView.CoreWebView2 is null)
+            {
+                await _loginPopupWebView.EnsureCoreWebView2Async(opener.Environment);
+            }
+
+            popupCore = _loginPopupWebView.CoreWebView2;
+            if (popupCore is not null && !_loginPopupCloseHandlerAttached)
+            {
+                popupCore.WindowCloseRequested += (_, _) => _loginPopupWindow?.Close();
+                _loginPopupCloseHandlerAttached = true;
+            }
+        });
+
+        return popupCore;
+    }
+
+    private void OnLoginPopupWindowClosed()
+    {
+        _popupBrowserIsActive = false;
+        _loginPopupWindow = null;
+        _loginPopupWebView = null;
+        _loginPopupCloseHandlerAttached = false;
+        var mainUrl = BrowserWebView.Source is UrlWebViewSource source ? source.Url : _browserState.CurrentUrl;
+        _browserState.SetStatus("Login popup closed. Returned to the original browser page.", mainUrl);
+        if (_webViewNetworkCaptureEnabled)
+        {
+            _ = ApplyWebViewNetworkCaptureModeAsync(enabled: true);
+        }
+    }
+
     private async Task<CoreWebView2?> TryEnsureCoreWebView2Async()
     {
+        if (_popupBrowserIsActive && _loginPopupWebView?.CoreWebView2 is { } popupCore)
+        {
+            return popupCore;
+        }
+
         if (BrowserWebView.Handler is not Microsoft.Maui.Handlers.WebViewHandler handler ||
             handler.PlatformView is not Microsoft.UI.Xaml.Controls.WebView2 webView2)
         {

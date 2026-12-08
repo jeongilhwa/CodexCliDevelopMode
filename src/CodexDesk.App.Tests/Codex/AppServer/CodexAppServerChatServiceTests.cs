@@ -86,7 +86,7 @@ public sealed class CodexAppServerChatServiceTests
         using var services = ChatServices(service);
         await using var renderer = new ChatRenderer(services);
         var home = new Home();
-        SetProperty(home, "ChatState", services.GetRequiredService<CodexChatSessionState>());
+        SetProperty(home, "Modes", services.GetRequiredService<CodexChatModes>());
         SetProperty(home, "CodexCli", new CodexInteractiveChatService());
         SetProperty(home, "RoslynDrafts", services.GetRequiredService<RoslynDraftStore>());
         var tab = new ChatTab(1);
@@ -645,17 +645,80 @@ public sealed class CodexAppServerChatServiceTests
         client.Disposed.Should().BeFalse();
     }
 
+    [TestMethod]
+    public async Task Settings_selector_switches_the_rendered_chat_and_restores_each_providers_draft()
+    {
+        using var first = new CodexAppServerChatService(new FakeClient());
+        using var second = new CodexAppServerChatService(new FakeClient());
+        using var services = ChatServices(first, second);
+        await using var renderer = new ChatRenderer(services);
+        await renderer.MountAsync();
+        var id = renderer.HomeId;
+
+        await renderer.InvokeEditorEventAsync(id, "textarea", "oninput", new ChangeEventArgs { Value = "app server draft" });
+        await renderer.InvokeEditorEventAsync(id, "button", "onclick", new Microsoft.AspNetCore.Components.Web.MouseEventArgs(), "설정");
+        await renderer.InvokeEditorEventAsync(id, "select", "onchange", new ChangeEventArgs { Value = "acp" }, "ACP");
+        (await renderer.ReadTextAreaAsync(id)).Should().BeNullOrEmpty();
+        await renderer.InvokeEditorEventAsync(id, "textarea", "oninput", new ChangeEventArgs { Value = "acp draft" });
+
+        await renderer.InvokeEditorEventAsync(id, "select", "onchange", new ChangeEventArgs { Value = "app-server" }, "ACP");
+        (await renderer.ReadTextAreaAsync(id)).Should().Be("app server draft");
+        await renderer.InvokeEditorEventAsync(id, "select", "onchange", new ChangeEventArgs { Value = "acp" }, "ACP");
+        (await renderer.ReadTextAreaAsync(id)).Should().Be("acp draft");
+    }
+
+    [TestMethod]
+    public async Task Busy_status_and_transcript_identify_the_selected_chat_mode()
+    {
+        var appServer = new FakeClient();
+        var acp = new FakeClient();
+        using var first = new CodexAppServerChatService(appServer);
+        using var second = new CodexAppServerChatService(acp);
+        using var services = ChatServices(first, second);
+        await using var renderer = new ChatRenderer(services);
+        await renderer.MountAsync();
+        var id = renderer.HomeId;
+
+        await renderer.InvokeEditorEventAsync(id, "button", "onclick", new Microsoft.AspNetCore.Components.Web.MouseEventArgs(), "설정");
+        foreach (var (mode, displayName, client) in new[] { ("acp", "ACP", acp), ("app-server", "App Server", appServer) })
+        {
+            await renderer.InvokeEditorEventAsync(id, "select", "onchange", new ChangeEventArgs { Value = mode }, "ACP");
+            await renderer.InvokeEditorEventAsync(id, "textarea", "oninput", new ChangeEventArgs { Value = "hello" });
+            await renderer.InvokeEditorEventAsync(id, "button", "onclick", new Microsoft.AspNetCore.Components.Web.MouseEventArgs(), "Send");
+
+            var expected = displayName + " 작업 중";
+            (await renderer.ReadSectionTextAsync(id, "desktop-status-card")).Should().Contain(expected);
+            (await renderer.ReadSectionTextAsync(id, "loading-message")).Should().Contain(expected);
+            await renderer.Dispatcher.InvokeAsync(() => client.Notify("turn/completed", new
+            {
+                threadId = "thread-new", turn = new { id = "turn-new", status = "completed" }
+            }));
+        }
+    }
+
     private static CodexChatRequest Request(string? threadId = null) => new("Hello", "D:\\workspace", "codex-test", "gpt-test", threadId, true);
 
     private static object GetProperty(object target, string name) => target.GetType().GetProperty(name, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(target)!;
     private static void SetProperty(object target, string name, object value) => target.GetType().GetProperty(name, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)!.SetValue(target, value);
     private static Task InvokeHomeAsync(Home home, string name, params object[] args) => (Task)typeof(Home).GetMethod(name, BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(home, args)!;
 
-    private static ServiceProvider ChatServices(CodexAppServerChatService service) => new ServiceCollection().AddLogging()
-        .AddSingleton(service).AddSingleton<CodexChatSessionState>().AddSingleton<CodexInteractiveChatService>()
+    private static ServiceProvider ChatServices(CodexAppServerChatService service, CodexAppServerChatService? second = null)
+    {
+        var services = new ServiceCollection().AddLogging()
+        .AddSingleton<IChatBackend>(service).AddSingleton<CodexChatSessionState>()
+        .AddSingleton<IChatProvider>(sp => new ChatProvider("app-server", "App Server", "codex", true, true, true, service, sp.GetRequiredService<CodexChatSessionState>()))
+        .AddSingleton<CodexChatModes>().AddSingleton<CodexInteractiveChatService>()
         .AddSingleton<RoslynDraftStore>().AddSingleton<WorkspaceNavigationService>().AddSingleton<WorkspaceMenu>()
         .AddSingleton<CodexPromptMacroService>().AddSingleton<BrowserStateService>()
-        .AddSingleton<IJSRuntime, UnusedJsRuntime>().BuildServiceProvider();
+        .AddSingleton<IJSRuntime, UnusedJsRuntime>();
+        if (second is not null)
+        {
+            services.AddSingleton<IChatProvider>(_ => new ChatProvider("acp", "ACP", "codex-acp", false, false, false,
+                second, new CodexChatSessionState(second)));
+        }
+
+        return services.BuildServiceProvider();
+    }
 
 #pragma warning disable BL0006 // Test renderer hosts the real Razor component without a native MAUI window.
     private sealed class ChatRenderer(IServiceProvider services) : Renderer(services, services.GetRequiredService<ILoggerFactory>())
@@ -668,6 +731,22 @@ public sealed class CodexAppServerChatServiceTests
             var id = AssignRootComponentId(InstantiateComponent(typeof(RuntimeMenu)));
             await RenderRootComponentAsync(id);
             return id;
+        });
+
+        public Task<string> ReadSectionTextAsync(int id, string cssClass) => Dispatcher.InvokeAsync(() =>
+        {
+            var frames = GetCurrentRenderTreeFrames(id);
+            var index = Enumerable.Range(0, frames.Count).Single(i =>
+                frames.Array[i].FrameType == RenderTreeFrameType.Element &&
+                frames.Array.Skip(i + 1).TakeWhile(frame => frame.FrameType == RenderTreeFrameType.Attribute)
+                    .Any(frame => frame.AttributeName == "class" && frame.AttributeValue is string value && value.Split(' ').Contains(cssClass)));
+            return string.Concat(frames.Array.Skip(index + 1).Take(frames.Array[index].ElementSubtreeLength - 1).Select(frame =>
+                frame.FrameType switch
+                {
+                    RenderTreeFrameType.Text => frame.TextContent,
+                    RenderTreeFrameType.Markup => System.Net.WebUtility.HtmlDecode(frame.MarkupContent),
+                    _ => null
+                }));
         });
 
         public Task<string?> ReadTextAreaAsync(int componentId) => Dispatcher.InvokeAsync(() =>
@@ -696,10 +775,13 @@ public sealed class CodexAppServerChatServiceTests
             await DispatchEventAsync(handler.AttributeEventHandlerId, null, args);
         });
 
+        public int HomeId { get; private set; }
+
         public Task<Home> MountAsync() => Dispatcher.InvokeAsync(async () =>
         {
             var home = (Home)InstantiateComponent(typeof(Home));
-            await RenderRootComponentAsync(AssignRootComponentId(home));
+            HomeId = AssignRootComponentId(home);
+            await RenderRootComponentAsync(HomeId);
             return home;
         });
     }

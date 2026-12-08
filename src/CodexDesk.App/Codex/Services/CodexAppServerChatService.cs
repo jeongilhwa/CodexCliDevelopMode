@@ -6,7 +6,7 @@ using CodexDesk.Models;
 namespace CodexDesk.Services;
 
 /// <summary>Orchestrates persistent app-server threads, streaming turns, and approvals for the UI.</summary>
-public sealed partial class CodexAppServerChatService : IDisposable
+public sealed partial class CodexAppServerChatService : IChatBackend, IDisposable
 {
     private const string ConfigurationOption = "-c";
     private const string WorkspaceWriteSandboxMode = "sandbox_mode=\"workspace-write\"";
@@ -171,8 +171,28 @@ public sealed partial class CodexAppServerChatService : IDisposable
     private void OnEventReceived(object? sender, CodexAppServerEvent notification)
     {
         var parameters = notification.Parameters;
+        if (notification.Method == "connection/closed")
+        {
+            FailDisconnectedTurns(ReadString(parameters, "message") ?? "Codex connection closed.");
+            return;
+        }
+
         var threadId = ReadString(parameters, "threadId");
         if (threadId is null) return;
+
+        if (notification.Method == "serverRequest/resolved" &&
+            ReadInteger(parameters, "requestId") is { } resolvedId)
+        {
+            CodexAppServerApproval? resolved;
+            lock (_approvals)
+            {
+                var id = resolvedId.ToString(CultureInfo.InvariantCulture);
+                if (!_approvals.Remove(id, out resolved)) return;
+                _resolvingApprovals.Remove(id);
+            }
+            Publish(new(CodexAppServerChatEventKind.ApprovalResolved, threadId, resolved.TurnId, Approval: resolved));
+            return;
+        }
 
         if (notification.Method is ItemAgentMessageDeltaMethod or AgentMessageDeltaMethod)
         {
@@ -385,6 +405,24 @@ public sealed partial class CodexAppServerChatService : IDisposable
         active.Finish();
     }
 
+    private void FailDisconnectedTurns(string message)
+    {
+        KeyValuePair<string, ActiveTurn>[] turns;
+        lock (_activeTurns)
+        {
+            turns = _activeTurns.ToArray();
+            _activeTurns.Clear();
+        }
+
+        foreach (var (threadId, turn) in turns)
+        {
+            turn.Finish();
+            var turnId = turn.Id.Task.IsCompletedSuccessfully ? turn.Id.Task.Result : null;
+            RemoveTurnApprovals(threadId, turnId);
+            Publish(new(CodexAppServerChatEventKind.TurnFailed, threadId, turnId, message));
+        }
+    }
+
     private void CancelAllBrowserTurns()
     {
         ActiveTurn[] turns;
@@ -397,13 +435,49 @@ public sealed partial class CodexAppServerChatService : IDisposable
         foreach (var active in turns) active.Finish();
     }
 
+    /// <inheritdoc />
+    public bool HasActiveTurns
+    {
+        get { lock (_activeTurns) return _client.IsRunning && _activeTurns.Count != 0; }
+    }
+
+    /// <inheritdoc />
+    public async Task DisconnectAsync()
+    {
+        await _turnStartLock.WaitAsync().ConfigureAwait(false);
+        try { await DisconnectIdleClientAsync().ConfigureAwait(false); }
+        finally { _turnStartLock.Release(); }
+    }
+
+    private async Task DisconnectIdleClientAsync()
+    {
+        if (HasActiveTurns) throw new InvalidOperationException("Wait for the active turn to finish before changing the provider or its settings.");
+        if (_client is IChatConnectionControl connection)
+            await connection.DisconnectAsync().ConfigureAwait(false);
+        _loadedThreads.Clear();
+        CancelAllBrowserTurns();
+        lock (_approvals)
+        {
+            _approvals.Clear();
+            _resolvingApprovals.Clear();
+        }
+    }
+
+    private (string Command, string Workspace, bool Write)? _connectionSettings;
+
     private async Task EnsureServerStartedAsync(CodexChatRequest request, CancellationToken cancellationToken)
     {
-        if (_client.IsRunning) return;
+        var settings = (request.CommandPath, Path.GetFullPath(request.WorkspacePath), request.AllowWorkspaceWrite);
+        if (_client.IsRunning)
+        {
+            if (_connectionSettings is null || _connectionSettings == settings) return;
+            await DisconnectIdleClientAsync().ConfigureAwait(false);
+        }
 
         CancelAllBrowserTurns();
         _loadedThreads.Clear();
         await _client.StartAsync(CreateServerOptions(request), cancellationToken).ConfigureAwait(false);
+        _connectionSettings = settings;
     }
 
     private static CodexAppServerOptions CreateServerOptions(CodexChatRequest request)

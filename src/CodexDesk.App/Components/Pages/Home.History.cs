@@ -13,10 +13,11 @@ public partial class Home
     private bool _historyListFailed;
 
     private CodexChatRequest HistorySettings() =>
-        new(string.Empty, WorkspacePath.Trim(), CommandPath.Trim(), Model, null, AllowWorkspaceWrite);
+        new(string.Empty, WorkspacePath.Trim(), ChatCommandPath, Model, null, AllowWorkspaceWrite);
 
     private async Task OpenHistoryAsync()
     {
+        if (IsChangingMode) return;
         CloseHistory();
         _historyRequest = new();
         _historyThreads.Clear();

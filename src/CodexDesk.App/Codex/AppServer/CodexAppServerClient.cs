@@ -5,7 +5,7 @@ using System.Text.Json.Nodes;
 namespace CodexDesk.AppServer;
 
 /// <summary>Owns one local Codex app-server process and its stdio JSON-RPC connection.</summary>
-public sealed class CodexAppServerClient(ICodexAppServerProcessStartInfoFactory startInfoFactory) : ICodexAppServerClient
+public sealed class CodexAppServerClient(ICodexAppServerProcessStartInfoFactory startInfoFactory) : ICodexAppServerClient, IChatConnectionControl
 {
     private const string JsonRpcVersion = "2.0";
     private const string InitializeMethod = "initialize";
@@ -19,6 +19,8 @@ public sealed class CodexAppServerClient(ICodexAppServerProcessStartInfoFactory 
     private Process? _process;
     private CancellationTokenSource? _readerCancellation;
     private long _nextRequestId;
+    private Task _readers = Task.CompletedTask;
+    private volatile bool _outputClosed;
 
     /// <inheritdoc />
     public event EventHandler<CodexAppServerEvent>? EventReceived;
@@ -31,13 +33,15 @@ public sealed class CodexAppServerClient(ICodexAppServerProcessStartInfoFactory 
         SendAsync(new { jsonrpc = "2.0", id = requestId, result }, cancellationToken);
 
     /// <inheritdoc />
-    public bool IsRunning => _process is { HasExited: false };
+    public bool IsRunning => !_outputClosed && _process is { HasExited: false };
 
     /// <inheritdoc />
     public async Task StartAsync(CodexAppServerOptions options, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(options);
         ThrowIfRunning();
+        if (_process is not null) await StopProcessAsync().ConfigureAwait(false);
+        _outputClosed = false;
 
         var process = new Process { StartInfo = _startInfoFactory.Create(options), EnableRaisingEvents = true };
         if (!process.Start())
@@ -48,8 +52,7 @@ public sealed class CodexAppServerClient(ICodexAppServerProcessStartInfoFactory 
 
         _process = process;
         _readerCancellation = new CancellationTokenSource();
-        _ = ReadOutputAsync(process, _readerCancellation.Token);
-        _ = ReadErrorAsync(process, _readerCancellation.Token);
+        _readers = Task.WhenAll(ReadOutputAsync(process, _readerCancellation.Token), ReadErrorAsync(process, _readerCancellation.Token));
 
         try
         {
@@ -125,6 +128,9 @@ public sealed class CodexAppServerClient(ICodexAppServerProcessStartInfoFactory 
         _writeLock.Dispose();
     }
 
+    /// <inheritdoc />
+    public Task DisconnectAsync() => StopProcessAsync();
+
     private async Task StopProcessAsync()
     {
         _readerCancellation?.Cancel();
@@ -143,6 +149,7 @@ public sealed class CodexAppServerClient(ICodexAppServerProcessStartInfoFactory 
             }
             finally
             {
+                await _readers.ConfigureAwait(false);
                 process.Dispose();
                 _process = null;
             }
@@ -212,7 +219,7 @@ public sealed class CodexAppServerClient(ICodexAppServerProcessStartInfoFactory 
                 HandleServerMessage(line);
             }
             if (!cancellationToken.IsCancellationRequested)
-                FailPendingRequests(new EndOfStreamException("Codex app-server closed its output stream."));
+                HandleConnectionLoss(new EndOfStreamException("Codex app-server closed its output stream."));
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -220,8 +227,16 @@ public sealed class CodexAppServerClient(ICodexAppServerProcessStartInfoFactory 
         catch (Exception exception)
         {
             CodexDesk.Diagnostics.AppDiagnostics.LogFailure("CodexDesk.Codex.AppServer.CodexAppServerClient", "Handled feature failure", exception);
-            FailPendingRequests(exception);
+            if (!cancellationToken.IsCancellationRequested) HandleConnectionLoss(exception);
         }
+    }
+
+    private void HandleConnectionLoss(Exception exception)
+    {
+        _outputClosed = true;
+        FailPendingRequests(exception);
+        EventReceived?.Invoke(this, new CodexAppServerEvent("connection/closed",
+            JsonSerializer.SerializeToElement(new { message = exception.Message })));
     }
 
     private async Task ReadErrorAsync(Process process, CancellationToken cancellationToken)

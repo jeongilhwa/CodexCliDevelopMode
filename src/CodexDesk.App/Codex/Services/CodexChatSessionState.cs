@@ -5,11 +5,11 @@ using CodexDesk.Models;
 /// <summary>Keeps chat tabs and app-server events alive while the chat page is unmounted.</summary>
 public sealed class CodexChatSessionState : IDisposable
 {
-    private readonly CodexAppServerChatService _chat;
+    private readonly IChatBackend _chat;
     private object? _dispatcherOwner;
     private Action<Action>? _dispatcher;
 
-    public CodexChatSessionState(CodexAppServerChatService chat)
+    public CodexChatSessionState(IChatBackend chat)
     {
         _chat = chat;
         _chat.EventReceived += OnChatEventReceived;
@@ -79,7 +79,7 @@ public sealed class CodexChatSessionState : IDisposable
             if (tab.IsBusy)
             {
                 tab.TurnId = notification.TurnId;
-                if (tab.ActivityText is "App-server 연결 중" or "스레드 준비 중")
+                if (tab.ActivityText is "연결 중" or "스레드 준비 중")
                     tab.ActivityText = "요청 처리 중";
             }
         }

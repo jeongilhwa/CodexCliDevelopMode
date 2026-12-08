@@ -144,29 +144,80 @@ public partial class MainPage : ContentPage
         coreWebView2.NewWindowRequested += OnWebViewNewWindowRequested;
     }
 
-    private void OnWebViewNewWindowRequested(object? sender, CoreWebView2NewWindowRequestedEventArgs e)
+    private async void OnWebViewNewWindowRequested(object? sender, CoreWebView2NewWindowRequestedEventArgs e)
     {
+        var deferral = e.GetDeferral();
         try
         {
-            var target = string.IsNullOrWhiteSpace(e.Uri) ? _browserState.CurrentUrl : e.Uri;
-            e.Handled = true;
-            _ = MainThread.InvokeOnMainThreadAsync(() =>
+            if (sender is not CoreWebView2 opener)
             {
-                // Keep OAuth/OneTap redirects in the existing CoreWebView2 profile.
-                // Replacing the MAUI WebView Source here can interrupt the cookie
-                // handoff that the authentication provider initiated.
-                if (sender is CoreWebView2 coreWebView2)
-                {
-                    coreWebView2.Navigate(target);
-                    _browserState.SetStatus("New window request was opened in the current WebView.", target);
-                }
-            });
+                e.Handled = true;
+                return;
+            }
+
+            var popup = await EnsureLoginPopupWindowAsync(opener);
+            if (popup is null)
+            {
+                e.Handled = true;
+                _browserState.SetStatus("The login popup could not be initialized. The original page was left unchanged.", _browserState.CurrentUrl);
+                return;
+            }
+
+            popup.NewWindowRequested -= OnWebViewNewWindowRequested;
+            popup.NewWindowRequested += OnWebViewNewWindowRequested;
+            popup.SourceChanged -= OnPopupBrowserSourceChanged;
+            popup.SourceChanged += OnPopupBrowserSourceChanged;
+            popup.ProcessFailed -= OnLoginPopupProcessFailed;
+            popup.ProcessFailed += OnLoginPopupProcessFailed;
+            popup.NavigationCompleted -= OnLoginPopupNavigationCompleted;
+            popup.NavigationCompleted += OnLoginPopupNavigationCompleted;
+            AttachWebViewDiagnosticHandlers(popup);
+            AttachWebViewKeyboardDebugHandlers(popup);
+            _popupBrowserIsActive = true;
+            e.NewWindow = popup;
+            e.Handled = true;
+            _browserState.SetStatus("Login popup opened in a separate window.", e.Uri);
+            if (_webViewNetworkCaptureEnabled)
+            {
+                await ApplyWebViewNetworkCaptureModeAsync(enabled: true);
+            }
         }
         catch (Exception ex)
         {
             CodexDesk.Diagnostics.AppDiagnostics.LogFailure("CodexDesk.MainPage.Browser", "Handled feature failure", ex);
-            _browserState.SetStatus($"Failed to handle new-window request: {ex.Message}", _browserState.CurrentUrl);
+            e.Handled = true;
+            _browserState.SetStatus($"Failed to open login popup: {ex.Message}", _browserState.CurrentUrl);
         }
+        finally
+        {
+            deferral.Complete();
+        }
+    }
+
+    private void OnPopupBrowserSourceChanged(CoreWebView2 sender, CoreWebView2SourceChangedEventArgs args)
+    {
+        if (_popupBrowserIsActive)
+        {
+            _browserState.SetStatus("Login popup is active.", sender.Source);
+        }
+    }
+
+    private void OnLoginPopupNavigationCompleted(CoreWebView2 sender, CoreWebView2NavigationCompletedEventArgs args)
+    {
+        if (!args.IsSuccess)
+        {
+            var exception = new InvalidOperationException($"Login popup navigation failed. WebErrorStatus={args.WebErrorStatus}.");
+            CodexDesk.Diagnostics.AppDiagnostics.LogFailure("CodexDesk.WebView2.Popup", "Login popup navigation", exception);
+            _browserState.SetStatus($"Login popup navigation failed: {args.WebErrorStatus}.", sender.Source);
+        }
+    }
+
+    private void OnLoginPopupProcessFailed(CoreWebView2 sender, CoreWebView2ProcessFailedEventArgs args)
+    {
+        var exception = new InvalidOperationException(
+            $"Login popup WebView2 process failed. Kind={args.ProcessFailedKind}; Reason={args.Reason}; ExitCode={args.ExitCode}.");
+        CodexDesk.Diagnostics.AppDiagnostics.LogFailure("CodexDesk.WebView2.Popup", "Login popup renderer", exception);
+        _browserState.SetStatus("The login popup browser process failed. Check the app log for details.", sender.Source);
     }
 
     private void AttachWebViewKeyboardDebugHandlers(CoreWebView2 coreWebView2)
@@ -2976,6 +3027,21 @@ public partial class MainPage : ContentPage
 
     private async Task<BrowserToolResult> NavigateBrowserForCodexAsync(string url, CancellationToken cancellationToken)
     {
+#if WINDOWS
+        if (_popupBrowserIsActive)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var popup = await TryEnsureCoreWebView2Async();
+            if (popup is null)
+            {
+                return new BrowserToolResult(false, "The login popup is not ready for navigation.");
+            }
+
+            popup.Navigate(url);
+            _browserState.SetStatus("Navigating the login popup.", url);
+            return new BrowserToolResult(true, $"Opened {url} in the active login popup. Capture a new screenshot to inspect it.");
+        }
+#endif
         var completion = new TaskCompletionSource<WebNavigatedEventArgs>(TaskCreationOptions.RunContinuationsAsynchronously);
         var navigationStarted = false;
         void Navigating(object? sender, WebNavigatingEventArgs args)
